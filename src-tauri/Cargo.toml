@@ -1,0 +1,46 @@
+[package]
+name = "edifier-studio"
+version = "1.0.0"
+description = "Ultra-lightweight flagship acoustic & RGB controller for EDIFIER R20 and extensible Edifier devices"
+authors = ["Edifier Studio Contributors"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "edifier_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hidapi = "2.6"
+rustfft = "6.2"
+dirs = "5"
+thiserror = "2"
+log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.58.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Media_KernelStreaming",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

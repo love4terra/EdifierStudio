@@ -1,0 +1,117 @@
+{
+  "id": "edifier_r20",
+  "name": "EDIFIER R20",
+  "series": "R Series Desktop 2.0",
+  "verified": true,
+  "transport": {
+    "kind": "usb_hid",
+    "vid": 11673,
+    "pid": 41249,
+    "usage_page": 65300,
+    "usage": 1,
+    "report_len": 64,
+    "tx_report_id": 46,
+    "rx_report_id": 47,
+    "tx_magic": [170, 236],
+    "rx_magic": [187, 236]
+  },
+  "capabilities": {
+    "volume": {
+      "supported": true,
+      "max": 16,
+      "query_cmd": 102,
+      "set_cmd": 103
+    },
+    "input_sources": {
+      "supported": true,
+      "query_cmd": 97,
+      "set_cmd": 98,
+      "table_id": 4,
+      "options": [
+        { "id": 2, "key": "usb", "label": "USB 声卡", "description": "一线通无损数字音频" },
+        { "id": 1, "key": "bluetooth", "label": "蓝牙 6.0", "description": "无线双设备蓝牙连接" }
+      ]
+    },
+    "eq": {
+      "supported": true,
+      "mode_query_cmd": 195,
+      "mode_set_cmd": 196,
+      "detail_query_cmd": 67,
+      "band_set_cmd": 68,
+      "presets": [
+        { "id": 0, "key": "music", "label": "音乐", "description": "均衡自然，适合日常听歌" },
+        { "id": 1, "key": "game", "label": "游戏", "description": "突出脚步声与空间层次" },
+        { "id": 2, "key": "movie", "label": "电影", "description": "增强低频动态与影院包围感" },
+        { "id": 3, "key": "diy", "label": "DIY 自定义", "description": "6 段可调中心频点硬件 EQ" }
+      ],
+      "band_count": 6,
+      "custom_frequency": true,
+      "min_freq_hz": 40,
+      "max_freq_hz": 18000,
+      "min_gain_db": -6,
+      "max_gain_db": 6,
+      "gain_offset": 6,
+      "default_freqs_hz": [62, 250, 1000, 4000, 8000, 16000]
+    },
+    "lighting": {
+      "supported": true,
+      "query_cmd": 106,
+      "set_cmd": 107,
+      "profile_id": 22,
+      "realtime_rgb_mode": 4,
+      "max_brightness": 100,
+      "min_speed": 1,
+      "max_speed": 10,
+      "modes": [
+        { "id": 1, "key": "flowing", "label": "流光溢彩", "supports_color": false, "supports_brightness": true, "supports_speed": true, "default_rgb": [1, 0, 0] },
+        { "id": 2, "key": "rhythm", "label": "硬件律动", "supports_color": true, "supports_brightness": false, "supports_speed": false, "default_rgb": [119, 255, 162] },
+        { "id": 3, "key": "tide", "label": "幻彩潮汐", "supports_color": false, "supports_brightness": false, "supports_speed": true, "default_rgb": [1, 0, 0] },
+        { "id": 4, "key": "static", "label": "纯色静光", "supports_color": true, "supports_brightness": true, "supports_speed": false, "default_rgb": [255, 157, 28] },
+        { "id": 5, "key": "breath", "label": "单色呼吸", "supports_color": true, "supports_brightness": false, "supports_speed": false, "default_rgb": [190, 130, 40] },
+        { "id": 6, "key": "wave", "label": "极光波浪", "supports_color": true, "supports_brightness": false, "supports_speed": true, "default_rgb": [230, 230, 255] },
+        { "id": 7, "key": "off", "label": "关闭灯效", "supports_color": false, "supports_brightness": false, "supports_speed": false, "default_rgb": [0, 0, 1] }
+      ]
+    },
+    "channel_swap": {
+      "supported": true,
+      "query_cmd": 187,
+      "set_cmd": 188,
+      "table_id": 4,
+      "options": [
+        { "id": 1, "label": "主箱在右 / 副箱在左" },
+        { "id": 2, "label": "主箱在左 / 副箱在右" }
+      ]
+    },
+    "prompt_tone": {
+      "supported": true,
+      "query_cmd": 134,
+      "set_cmd": 135,
+      "table_id": 2,
+      "label": "蓝牙连接提示音"
+    },
+    "timed_shutdown": {
+      "supported": true,
+      "query_cmd": 208,
+      "set_cmd": 209,
+      "cancel_cmd": 210
+    },
+    "auto_power_off": {
+      "supported": true,
+      "query_cmd": 213,
+      "set_cmd": 214
+    },
+    "sub_out": false,
+    "pixel_screen": false
+  },
+  "acoustic_profile": {
+    "driver_size_inch": 2.75,
+    "rated_power_rms_w": 5.0,
+    "low_freq_limit_hz": 73,
+    "recommended_highpass_hz": 70,
+    "desk_bounce_freq_hz": 185,
+    "wall_boundary_freq_hz": 115,
+    "vocal_clarity_freq_hz": 2800,
+    "air_shelf_freq_hz": 10500,
+    "windows_endpoint_hint": "EDIFIER R20"
+  }
+}

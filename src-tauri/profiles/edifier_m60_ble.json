@@ -1,0 +1,105 @@
+{
+  "id": "edifier_m60_ble",
+  "name": "EDIFIER M60 (BLE Template)",
+  "series": "M Series Hi-Res Monitor",
+  "verified": false,
+  "transport": {
+    "kind": "ble_gatt",
+    "ble_service_uuid": "4809f101-1a48-11e9-ab14-d663bd873d93",
+    "ble_tx_char_uuid": "48090001-1a48-11e9-ab14-d663bd873d93",
+    "ble_rx_char_uuid": "48090002-1a48-11e9-ab14-d663bd873d93",
+    "ble_name_prefix": "EDIFIER M60",
+    "tx_magic": [170, 236],
+    "rx_magic": [187, 236]
+  },
+  "capabilities": {
+    "volume": {
+      "supported": true,
+      "max": 16,
+      "query_cmd": 102,
+      "set_cmd": 103
+    },
+    "input_sources": {
+      "supported": true,
+      "query_cmd": 97,
+      "set_cmd": 98,
+      "table_id": 2,
+      "options": [
+        { "id": 3, "key": "usb", "label": "USB-C", "description": "24bit/96kHz USB 音频" },
+        { "id": 1, "key": "bluetooth", "label": "蓝牙", "description": "LDAC 无线连接" },
+        { "id": 2, "key": "aux", "label": "AUX", "description": "3.5mm 模拟输入" }
+      ]
+    },
+    "eq": {
+      "supported": true,
+      "mode_query_cmd": 195,
+      "mode_set_cmd": 196,
+      "detail_query_cmd": 67,
+      "band_set_cmd": 68,
+      "presets": [
+        { "id": 0, "key": "music", "label": "音乐", "description": "音乐模式" },
+        { "id": 1, "key": "monitor", "label": "监听", "description": "平直监听" },
+        { "id": 2, "key": "game", "label": "游戏", "description": "游戏音效" },
+        { "id": 3, "key": "movie", "label": "电影", "description": "电影模式" },
+        { "id": 4, "key": "diy", "label": "DIY 自定义", "description": "6 段自定义均衡器" }
+      ],
+      "band_count": 6,
+      "custom_frequency": true,
+      "min_freq_hz": 40,
+      "max_freq_hz": 18000,
+      "min_gain_db": -6,
+      "max_gain_db": 6,
+      "gain_offset": 6,
+      "default_freqs_hz": [62, 250, 1000, 4000, 8000, 16000]
+    },
+    "lighting": {
+      "supported": false,
+      "query_cmd": 106,
+      "set_cmd": 107,
+      "profile_id": 0,
+      "realtime_rgb_mode": 0,
+      "max_brightness": 100,
+      "min_speed": 1,
+      "max_speed": 10,
+      "modes": []
+    },
+    "channel_swap": {
+      "supported": false,
+      "query_cmd": 187,
+      "set_cmd": 188,
+      "table_id": 4,
+      "options": []
+    },
+    "prompt_tone": {
+      "supported": true,
+      "query_cmd": 134,
+      "set_cmd": 135,
+      "table_id": 2,
+      "label": "提示音"
+    },
+    "timed_shutdown": {
+      "supported": false,
+      "query_cmd": 208,
+      "set_cmd": 209,
+      "cancel_cmd": 210
+    },
+    "auto_power_off": {
+      "supported": true,
+      "query_cmd": 213,
+      "set_cmd": 214
+    },
+    "sub_out": false,
+    "pixel_screen": false
+  },
+  "acoustic_profile": {
+    "driver_size_inch": 3.0,
+    "rated_power_rms_w": 66.0,
+    "low_freq_limit_hz": 58,
+    "recommended_highpass_hz": 55,
+    "desk_bounce_freq_hz": 170,
+    "wall_boundary_freq_hz": 105,
+    "vocal_clarity_freq_hz": 2800,
+    "air_shelf_freq_hz": 11000,
+    "windows_endpoint_hint": "EDIFIER M60"
+  }
+}
