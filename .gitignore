@@ -2,6 +2,7 @@
 node_modules/
 dist/
 apo/
+*.exe
 
 # Rust / Tauri
 src-tauri/target/
