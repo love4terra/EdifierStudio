@@ -63,7 +63,7 @@ fn sync_global_shortcuts(app: &AppHandle, enable: bool) {
                     let next = (snap.volume + 1).min(snap.volume_max);
                     let _ = dev.set_volume(next);
                 }
-            }
+            };
         }
     });
 
@@ -75,7 +75,7 @@ fn sync_global_shortcuts(app: &AppHandle, enable: bool) {
                     let next = snap.volume.saturating_sub(1);
                     let _ = dev.set_volume(next);
                 }
-            }
+            };
         }
     });
 
@@ -87,7 +87,7 @@ fn sync_global_shortcuts(app: &AppHandle, enable: bool) {
                     let next = if snap.input_source == 2 { 1 } else { 2 };
                     let _ = dev.set_input_source(next);
                 }
-            }
+            };
         }
     });
 }
