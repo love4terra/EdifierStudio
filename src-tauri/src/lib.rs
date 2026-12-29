@@ -132,6 +132,11 @@ fn disconnect_device(state: State<AppState>) {
 }
 
 #[tauri::command]
+fn get_device_snapshot(state: State<AppState>) -> Option<DeviceSnapshot> {
+    state.device.lock().unwrap().last_snapshot().cloned()
+}
+
+#[tauri::command]
 fn refresh_device(state: State<AppState>) -> Result<DeviceSnapshot, String> {
     state.device.lock().unwrap().refresh_state()
 }
@@ -479,6 +484,7 @@ pub fn run() {
             scan_devices,
             connect_device,
             disconnect_device,
+            get_device_snapshot,
             refresh_device,
             set_volume,
             set_input_source,

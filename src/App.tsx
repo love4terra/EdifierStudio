@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api/tauri";
 import { Sidebar } from "./components/Sidebar";
 import { DashboardPanel } from "./components/DashboardPanel";
@@ -51,6 +51,11 @@ export default function App() {
   const [ambilightTelemetry, setAmbilightTelemetry] = useState<AmbilightTelemetry | null>(null);
   const [loudnessTelemetry, setLoudnessTelemetry] = useState<LoudnessTelemetry | null>(null);
   const [autoEvent, setAutoEvent] = useState<AutoProfileEvent | null>(null);
+
+  // Coalesced trailing-edge timers so rapid slider drags never flood the R20 HID endpoint.
+  const volTimerRef = useRef<number | null>(null);
+  const eqTimersRef = useRef<Record<number, number>>({});
+  const lightTimerRef = useRef<number | null>(null);
 
   const notify = useCallback((text: string, kind: "ok" | "err" = "ok") => {
     setToast({ text, kind });
@@ -106,16 +111,16 @@ export default function App() {
         const preview = await api.previewDspConfig(cfg.dsp);
         if (mounted) setDspPreview(preview);
 
-        // Try refreshing already auto-connected device (or connect now)
-        try {
-          const snap = await api.refreshDevice();
-          if (mounted) setSnapshot(snap);
-        } catch {
+        // Reuse startup handshake snapshot first to avoid duplicate HID bursts on launch.
+        const cached = await api.getDeviceSnapshot();
+        if (mounted && cached && cached.connected) {
+          setSnapshot(cached);
+        } else {
           try {
             const snap = await api.connectDevice();
             if (mounted) setSnapshot(snap);
-          } catch {
-            // Device not plugged in yet; Dashboard shows friendly prompt
+          } catch (err) {
+            if (mounted) notify(String(err), "err");
           }
         }
 
@@ -150,15 +155,21 @@ export default function App() {
     }
   };
 
-  const handleSetVolume = async (level: number) => {
+  const handleSetVolume = (level: number) => {
     if (!snapshot) return;
     setSnapshot({ ...snapshot, volume: level });
-    try {
-      const actual = await api.setVolume(level);
-      setSnapshot((prev) => (prev ? { ...prev, volume: actual } : prev));
-    } catch (err) {
-      notify(String(err), "err");
+    if (volTimerRef.current !== null) {
+      window.clearTimeout(volTimerRef.current);
     }
+    volTimerRef.current = window.setTimeout(async () => {
+      volTimerRef.current = null;
+      try {
+        const actual = await api.setVolume(level);
+        setSnapshot((prev) => (prev ? { ...prev, volume: actual } : prev));
+      } catch (err) {
+        notify(String(err), "err");
+      }
+    }, 70);
   };
 
   const handleSetInput = async (sourceId: number) => {
@@ -215,20 +226,28 @@ export default function App() {
     }
   };
 
-  const handleSetEqBand = async (index: number, freqHz: number, gainDb: number) => {
+  const handleSetEqBand = (index: number, freqHz: number, gainDb: number) => {
     if (!snapshot) return;
+    const needSwitchToDiy = snapshot.eq_mode !== 3;
     const nextBands = snapshot.eq_bands.map((b) =>
       b.index === index ? { ...b, freq_hz: freqHz, gain_db: gainDb } : b
     );
     setSnapshot({ ...snapshot, eq_mode: 3, eq_bands: nextBands });
-    try {
-      if (snapshot.eq_mode !== 3) {
-        await api.setEqMode(3);
-      }
-      await api.setEqBand(index, freqHz, gainDb);
-    } catch (err) {
-      notify(String(err), "err");
+    const existing = eqTimersRef.current[index];
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
     }
+    eqTimersRef.current[index] = window.setTimeout(async () => {
+      delete eqTimersRef.current[index];
+      try {
+        if (needSwitchToDiy) {
+          await api.setEqMode(3);
+        }
+        await api.setEqBand(index, freqHz, gainDb);
+      } catch (err) {
+        notify(String(err), "err");
+      }
+    }, 110);
   };
 
   const handleApplyEqPreset = async (bands: EqBand[]) => {
@@ -253,7 +272,7 @@ export default function App() {
     }
   };
 
-  const handleSetLighting = async (
+  const handleSetLighting = (
     mode: number,
     r: number,
     g: number,
@@ -261,30 +280,36 @@ export default function App() {
     brightness: number,
     speed: number
   ) => {
-    try {
-      await api.setLighting(mode, r, g, b, brightness, speed);
-      if (config && (config.toggles.music_rhythm || config.toggles.ambilight)) {
-        setConfig({
-          ...config,
-          toggles: { ...config.toggles, music_rhythm: false, ambilight: false },
-        });
-      }
-      setSnapshot((prev) =>
-        prev
-          ? {
-              ...prev,
-              lighting: {
-                active_mode: mode,
-                modes: prev.lighting.modes.map((m) =>
-                  m.mode_id === mode ? { ...m, rgb: [r, g, b], brightness, speed } : m
-                ),
-              },
-            }
-          : prev
-      );
-    } catch (err) {
-      notify(String(err), "err");
+    if (config && (config.toggles.music_rhythm || config.toggles.ambilight)) {
+      setConfig({
+        ...config,
+        toggles: { ...config.toggles, music_rhythm: false, ambilight: false },
+      });
     }
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            lighting: {
+              active_mode: mode,
+              modes: prev.lighting.modes.map((m) =>
+                m.mode_id === mode ? { ...m, rgb: [r, g, b], brightness, speed } : m
+              ),
+            },
+          }
+        : prev
+    );
+    if (lightTimerRef.current !== null) {
+      window.clearTimeout(lightTimerRef.current);
+    }
+    lightTimerRef.current = window.setTimeout(async () => {
+      lightTimerRef.current = null;
+      try {
+        await api.setLighting(mode, r, g, b, brightness, speed);
+      } catch (err) {
+        notify(String(err), "err");
+      }
+    }, 80);
   };
 
   const handleUpdateDsp = async (next: DspConfig) => {

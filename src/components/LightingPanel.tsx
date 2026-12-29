@@ -277,7 +277,7 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
             </p>
 
             {/* 16-bar Live Spectrum Visualizer */}
-            <div className="h-20 rounded-xl bg-[#090b10] border border-white/[0.06] px-3 py-2 flex items-end gap-1 mb-4">
+            <div className="h-20 rounded-xl bg-[#090b10] border border-white/[0.06] px-3 py-2 flex items-end gap-1 mb-2">
               {(rhythmTelemetry?.bands ?? Array(16).fill(0.06)).map((val, i) => (
                 <div
                   key={i}
@@ -288,6 +288,11 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
                   }}
                 />
               ))}
+            </div>
+            <div className="text-[11px] font-mono text-zinc-400 mb-3 truncate">
+              {runtime.music_rhythm_running
+                ? rhythmTelemetry?.status ?? "正在初始化 WASAPI 音频回环..."
+                : "状态：未开启（点击右上角开关启动）"}
             </div>
 
             <div className="space-y-3">
@@ -341,10 +346,10 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={15}
-                    max={40}
+                    min={10}
+                    max={22}
                     step={1}
-                    value={rhythmConfig.fps}
+                    value={Math.min(22, rhythmConfig.fps)}
                     onChange={(e) =>
                       onUpdateRhythmConfig({ ...rhythmConfig, fps: Number(e.target.value) })
                     }

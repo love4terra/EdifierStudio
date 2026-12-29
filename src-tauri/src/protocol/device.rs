@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::profile::{DeviceProfile, EqCapability, LightingCapability, ProfileRegistry, TransportConfig};
-use crate::protocol::transport::{BleGattTransportStub, DiscoveredDevice, Transport, UsbHidTransport};
+use crate::protocol::transport::{
+    scan_usb_hid, BleGattTransportStub, DiscoveredDevice, Transport, UsbHidTransport,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EqBand {
@@ -77,7 +79,7 @@ impl DeviceManager {
     }
 
     pub fn scan_devices(&self) -> Vec<DiscoveredDevice> {
-        UsbHidTransport::scan(&self.registry)
+        scan_usb_hid(&self.registry)
     }
 
     pub fn connect(&mut self, profile_id: Option<&str>) -> Result<DeviceSnapshot, String> {
@@ -153,27 +155,64 @@ impl DeviceManager {
             .active_profile
             .clone()
             .ok_or_else(|| "尚未连接设备".to_string())?;
+        let (transport_name, device_name, firmware_version, alive) = {
+            let transport = self
+                .transport
+                .as_mut()
+                .ok_or_else(|| "传输通道未打开".to_string())?;
+
+            let transport_name = transport.transport_name().to_string();
+            let mut core_ack_count: usize = 0;
+
+            // Standard Edifier read-only queries (0xC9 name, 0xC6 fw)
+            let device_name = match transport.send_and_recv(0xC9, &[], 300) {
+                Ok(p) => {
+                    core_ack_count += 1;
+                    let s = String::from_utf8_lossy(&p.payload).trim().to_string();
+                    if s.is_empty() {
+                        profile.name.clone()
+                    } else {
+                        s
+                    }
+                }
+                Err(_) => profile.name.clone(),
+            };
+
+            let firmware_version = match transport.send_and_recv(0xC6, &[], 300) {
+                Ok(p) if p.payload.len() >= 3 => {
+                    core_ack_count += 1;
+                    format!("v{}.{}.{}", p.payload[0], p.payload[1], p.payload[2])
+                }
+                _ => "unknown".to_string(),
+            };
+
+            let alive = if core_ack_count > 0 {
+                true
+            } else if profile.capabilities.volume.supported {
+                transport
+                    .send_and_recv(profile.capabilities.volume.query_cmd, &[], 300)
+                    .is_ok()
+            } else {
+                false
+            };
+
+            (transport_name, device_name, firmware_version, alive)
+        };
+
+        // Fail honestly instead of faking a connected state if the R20 HID endpoint is stalled!
+        if !alive {
+            self.transport = None;
+            self.last_snapshot = None;
+            return Err(
+                "已检测到 R20 USB 接口，但音箱 HID 通道未响应（常见于音箱固件 USB 挂起）。请拔插一次 R20 USB 线后点击「扫描并秒连设备」即可恢复。"
+                    .to_string(),
+            );
+        }
+
         let transport = self
             .transport
             .as_mut()
             .ok_or_else(|| "传输通道未打开".to_string())?;
-
-        let transport_name = transport.transport_name().to_string();
-
-        // Standard Edifier read-only queries (0xC9 name, 0xC6 fw, 0xC8 mac)
-        let device_name = transport
-            .send_and_recv(0xC9, &[], 250)
-            .ok()
-            .map(|p| String::from_utf8_lossy(&p.payload).trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| profile.name.clone());
-
-        let firmware_version = transport
-            .send_and_recv(0xC6, &[], 250)
-            .ok()
-            .filter(|p| p.payload.len() >= 3)
-            .map(|p| format!("v{}.{}.{}", p.payload[0], p.payload[1], p.payload[2]))
-            .unwrap_or_else(|| "unknown".to_string());
 
         let mac_address = transport
             .send_and_recv(0xC8, &[], 250)

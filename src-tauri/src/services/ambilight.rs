@@ -191,7 +191,7 @@ fn run_windows_gdi_loop(
                         smooth[2].round() as u8,
                     ];
 
-                    if let Ok(mut dev) = device.lock() {
+                    if let Ok(mut dev) = device.try_lock() {
                         if dev.is_connected() {
                             let _ = dev.push_realtime_rgb(out[0], out[1], out[2], cfg.brightness);
                         }
@@ -201,7 +201,7 @@ fn run_windows_gdi_loop(
                 }
             }
 
-            let delay_ms = (1000 / cfg.fps.clamp(5, 30) as u64).max(30);
+            let delay_ms = (1000 / cfg.fps.clamp(5, 20) as u64).max(50);
             thread::sleep(Duration::from_millis(delay_ms));
         }
 

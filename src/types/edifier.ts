@@ -250,6 +250,7 @@ export interface RhythmTelemetry {
   rgb: [number, number, number];
   energy: number;
   bands: number[];
+  status?: string;
 }
 
 export interface AmbilightTelemetry {

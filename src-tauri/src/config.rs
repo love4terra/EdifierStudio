@@ -42,9 +42,9 @@ impl Default for MusicRhythmConfig {
     fn default() -> Self {
         Self {
             palette: "cyber".to_string(),
-            sensitivity: 1.3,
+            sensitivity: 1.5,
             brightness: 90,
-            fps: 28,
+            fps: 18,
         }
     }
 }

@@ -28,6 +28,7 @@ export const api = {
   connectDevice: (profileId?: string) =>
     invoke<DeviceSnapshot>("connect_device", { profileId: profileId ?? null }),
   disconnectDevice: () => invoke<void>("disconnect_device"),
+  getDeviceSnapshot: () => invoke<DeviceSnapshot | null>("get_device_snapshot"),
   refreshDevice: () => invoke<DeviceSnapshot>("refresh_device"),
 
   setVolume: (level: number) => invoke<number>("set_volume", { level }),
