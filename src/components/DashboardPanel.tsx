@@ -14,9 +14,11 @@ import type { DeviceSnapshot, FeatureToggles, NavTab, ServiceRuntimeStatus } fro
 interface DashboardPanelProps {
   snapshot: DeviceSnapshot | null;
   connecting: boolean;
+  resettingUsb: boolean;
   toggles: FeatureToggles;
   runtime: ServiceRuntimeStatus;
   onConnect: () => void;
+  onSoftResetUsb: () => void;
   onRefresh: () => void;
   onSetVolume: (level: number) => void;
   onSetInput: (sourceId: number) => void;
@@ -29,9 +31,11 @@ interface DashboardPanelProps {
 export const DashboardPanel: React.FC<DashboardPanelProps> = ({
   snapshot,
   connecting,
+  resettingUsb,
   toggles,
   runtime,
   onConnect,
+  onSoftResetUsb,
   onRefresh,
   onSetVolume,
   onSetInput,
@@ -48,16 +52,29 @@ export const DashboardPanel: React.FC<DashboardPanelProps> = ({
         </div>
         <h2 className="text-xl font-semibold text-zinc-100 mb-2">未检测到已连接的漫步者音箱</h2>
         <p className="text-sm text-zinc-400 leading-relaxed mb-6">
-          请确认 EDIFIER R20 已通过 USB-C 线直连电脑（免驱 HID 接口 <code className="text-amber-300">0xFF14</code>），然后点击下方按钮立即握手连接。
+          请确认 EDIFIER R20 已通过 USB-C 线直连电脑（免驱 HID 接口 <code className="text-amber-300">0xFF14</code>）。
+          {toggles.auto_reconnect
+            ? "后台自动重连已开启，接入后会自动握手；若音箱固件假死无响应，可直接点击下方「一键软复位 R20 USB」免拔线恢复。"
+            : "点击下方按钮立即握手连接。"}
         </p>
-        <button
-          onClick={onConnect}
-          disabled={connecting}
-          className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm transition flex items-center gap-2 disabled:opacity-50"
-        >
-          <RefreshCw className={`w-4 h-4 ${connecting ? "animate-spin" : ""}`} />
-          {connecting ? "正在扫描连接..." : "扫描并秒连设备"}
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            onClick={onConnect}
+            disabled={connecting || resettingUsb}
+            className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm transition flex items-center gap-2 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${connecting ? "animate-spin" : ""}`} />
+            {connecting ? "正在扫描连接..." : "扫描并秒连设备"}
+          </button>
+          <button
+            onClick={onSoftResetUsb}
+            disabled={connecting || resettingUsb}
+            className="px-5 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-zinc-200 font-medium text-sm transition flex items-center gap-2 disabled:opacity-50"
+          >
+            <Usb className={`w-4 h-4 text-cyan-400 ${resettingUsb ? "animate-pulse" : ""}`} />
+            {resettingUsb ? "正在复位 R20 USB..." : "一键软复位 R20 USB（免拔线）"}
+          </button>
+        </div>
       </div>
     );
   }
@@ -88,13 +105,24 @@ export const DashboardPanel: React.FC<DashboardPanelProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={onRefresh}
-          className="px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs text-zinc-200 flex items-center gap-2 transition"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          同步硬件状态
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onSoftResetUsb}
+            disabled={resettingUsb}
+            title="仅重启 EDIFIER R20 单个 USB 接口（等效拔插线，不影响其他设备）"
+            className="px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-zinc-300 flex items-center gap-1.5 transition disabled:opacity-50"
+          >
+            <Usb className="w-3.5 h-3.5 text-cyan-400" />
+            {resettingUsb ? "复位中..." : "软复位 USB"}
+          </button>
+          <button
+            onClick={onRefresh}
+            className="px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs text-zinc-200 flex items-center gap-2 transition"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            同步硬件状态
+          </button>
+        </div>
       </div>
 
       {/* Main Controls Grid */}

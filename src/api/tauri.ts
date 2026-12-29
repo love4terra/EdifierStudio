@@ -30,6 +30,7 @@ export const api = {
   disconnectDevice: () => invoke<void>("disconnect_device"),
   getDeviceSnapshot: () => invoke<DeviceSnapshot | null>("get_device_snapshot"),
   refreshDevice: () => invoke<DeviceSnapshot>("refresh_device"),
+  softResetUsbDevice: () => invoke<DeviceSnapshot>("soft_reset_usb_device"),
 
   setVolume: (level: number) => invoke<number>("set_volume", { level }),
   setInputSource: (sourceId: number) => invoke<void>("set_input_source", { sourceId }),
@@ -72,6 +73,8 @@ export const api = {
 
   onServiceStatus: (cb: (status: ServiceRuntimeStatus) => void): Promise<UnlistenFn> =>
     listen<ServiceRuntimeStatus>("service-status", (e) => cb(e.payload)),
+  onDeviceStateChanged: (cb: (snap: DeviceSnapshot | null) => void): Promise<UnlistenFn> =>
+    listen<DeviceSnapshot | null>("device-state-changed", (e) => cb(e.payload)),
   onRhythmTelemetry: (cb: (t: RhythmTelemetry) => void): Promise<UnlistenFn> =>
     listen<RhythmTelemetry>("rhythm-telemetry", (e) => cb(e.payload)),
   onAmbilightTelemetry: (cb: (t: AmbilightTelemetry) => void): Promise<UnlistenFn> =>

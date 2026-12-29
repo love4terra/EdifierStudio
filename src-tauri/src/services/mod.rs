@@ -9,11 +9,13 @@ use crate::protocol::device::DeviceManager;
 
 pub mod ambilight;
 pub mod auto_profile;
+pub mod connection_guard;
 pub mod loudness;
 pub mod music_rhythm;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceRuntimeStatus {
+    pub connection_guard_running: bool,
     pub music_rhythm_running: bool,
     pub ambilight_running: bool,
     pub dynamic_loudness_running: bool,
@@ -35,6 +37,7 @@ impl RunningWorker {
 }
 
 pub struct ServiceManager {
+    connection_guard: Option<RunningWorker>,
     music_rhythm: Option<RunningWorker>,
     ambilight: Option<RunningWorker>,
     dynamic_loudness: Option<RunningWorker>,
@@ -44,6 +47,7 @@ pub struct ServiceManager {
 impl ServiceManager {
     pub fn new() -> Self {
         Self {
+            connection_guard: None,
             music_rhythm: None,
             ambilight: None,
             dynamic_loudness: None,
@@ -53,10 +57,17 @@ impl ServiceManager {
 
     pub fn status(&self) -> ServiceRuntimeStatus {
         ServiceRuntimeStatus {
+            connection_guard_running: self.connection_guard.is_some(),
             music_rhythm_running: self.music_rhythm.is_some(),
             ambilight_running: self.ambilight.is_some(),
             dynamic_loudness_running: self.dynamic_loudness.is_some(),
             auto_profile_running: self.auto_profile.is_some(),
+        }
+    }
+
+    pub fn stop_connection_guard(&mut self) {
+        if let Some(mut w) = self.connection_guard.take() {
+            w.stop_and_join();
         }
     }
 
@@ -85,6 +96,7 @@ impl ServiceManager {
     }
 
     pub fn stop_all(&mut self) {
+        self.stop_connection_guard();
         self.stop_music_rhythm();
         self.stop_ambilight();
         self.stop_dynamic_loudness();
@@ -101,6 +113,26 @@ impl ServiceManager {
             let guard = config.lock().unwrap();
             guard.toggles.clone()
         };
+
+        // R20 Auto-Reconnect & Anti-Suspend Keep-Alive Guard
+        if toggles.auto_reconnect || toggles.keep_alive_heartbeat {
+            if self.connection_guard.is_none() {
+                let stop = Arc::new(AtomicBool::new(false));
+                let stop_clone = Arc::clone(&stop);
+                let dev_clone = Arc::clone(&device);
+                let cfg_clone = Arc::clone(&config);
+                let app_clone = app.clone();
+                let handle = thread::spawn(move || {
+                    connection_guard::run_loop(stop_clone, dev_clone, cfg_clone, app_clone);
+                });
+                self.connection_guard = Some(RunningWorker {
+                    stop,
+                    handle: Some(handle),
+                });
+            }
+        } else {
+            self.stop_connection_guard();
+        }
 
         // Music Rhythm vs Ambilight are mutually exclusive RGB streamers.
         if toggles.music_rhythm {

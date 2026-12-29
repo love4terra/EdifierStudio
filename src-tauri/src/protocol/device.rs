@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::protocol::codec::EdifierPacket;
 use crate::protocol::profile::{DeviceProfile, EqCapability, LightingCapability, ProfileRegistry, TransportConfig};
 use crate::protocol::transport::{
     scan_usb_hid, BleGattTransportStub, DiscoveredDevice, Transport, UsbHidTransport,
@@ -124,6 +125,49 @@ impl DeviceManager {
         self.transport = None;
         self.active_path = None;
         self.last_snapshot = None;
+    }
+
+    /// Lightweight read-only heartbeat (`0x66` volume query, 2ms, zero flash wear)
+    /// that keeps ONLY the R20 HID interface out of Windows USB Selective Suspend.
+    pub fn ping(&mut self) -> Result<u8, String> {
+        let (profile, transport) = self.ensure_transport()?;
+        let cmd = profile.capabilities.volume.query_cmd;
+        let pkt = transport.send_and_recv(cmd, &[], 220)?;
+        let vol = if pkt.payload.len() >= 2 {
+            pkt.payload[1]
+        } else {
+            0
+        };
+        if let Some(snap) = self.last_snapshot.as_mut() {
+            if pkt.payload.len() >= 2 {
+                snap.volume_max = pkt.payload[0];
+                snap.volume = pkt.payload[1];
+            }
+        }
+        Ok(vol)
+    }
+
+    /// Re-enumerates the HID path and reopens the handle cleanly (recovers after Windows sleep/wake).
+    pub fn reconnect_transport(&mut self) -> Result<(), String> {
+        let target_id = self.active_profile.as_ref().map(|p| p.id.clone());
+        self.transport = None;
+        let discovered = self.scan_devices();
+        let dev = if let Some(pid) = target_id {
+            discovered.into_iter().find(|d| d.profile_id == pid)
+        } else {
+            discovered.into_iter().next()
+        }
+        .ok_or_else(|| "未检测到已连接的漫步者 USB 设备".to_string())?;
+        let profile = self
+            .registry
+            .get(&dev.profile_id)
+            .ok_or_else(|| "未找到设备配置档案".to_string())?
+            .clone();
+        let t = UsbHidTransport::open(&dev.path, &profile)?;
+        self.active_profile = Some(profile);
+        self.active_path = Some(dev.path);
+        self.transport = Some(Box::new(t));
+        Ok(())
     }
 
     fn ensure_transport(&mut self) -> Result<(&DeviceProfile, &mut Box<dyn Transport>), String> {
@@ -353,14 +397,49 @@ impl DeviceManager {
         Ok(snapshot)
     }
 
+    /// Universal command sender with automatic path rediscovery & retry across sleep/wake/replug.
+    fn send_with_reconnect(
+        &mut self,
+        cmd: u8,
+        payload: &[u8],
+        timeout_ms: i32,
+    ) -> Result<EdifierPacket, String> {
+        if !self.is_connected() {
+            self.reconnect_transport()?;
+        }
+        let first = {
+            let (_, transport) = self.ensure_transport()?;
+            transport.send_and_recv(cmd, payload, timeout_ms)
+        };
+        match first {
+            Ok(pkt) => Ok(pkt),
+            Err(first_err) => {
+                if self.reconnect_transport().is_ok() {
+                    let (_, transport) = self.ensure_transport()?;
+                    transport
+                        .send_and_recv(cmd, payload, timeout_ms)
+                        .map_err(|_| first_err)
+                } else {
+                    Err(first_err)
+                }
+            }
+        }
+    }
+
     pub fn set_volume(&mut self, level: u8) -> Result<u8, String> {
-        let (profile, transport) = self.ensure_transport()?;
-        if !profile.capabilities.volume.supported {
+        let (supported, max_vol, cmd) = {
+            let (profile, _) = self.ensure_transport()?;
+            (
+                profile.capabilities.volume.supported,
+                profile.capabilities.volume.max,
+                profile.capabilities.volume.set_cmd,
+            )
+        };
+        if !supported {
             return Err("当前设备不支持硬件音量控制".to_string());
         }
-        let clamped = level.min(profile.capabilities.volume.max);
-        let cmd = profile.capabilities.volume.set_cmd;
-        let pkt = transport.send_and_recv(cmd, &[clamped], 300)?;
+        let clamped = level.min(max_vol);
+        let pkt = self.send_with_reconnect(cmd, &[clamped], 300)?;
         let actual = if pkt.payload.len() >= 2 {
             pkt.payload[1]
         } else {
@@ -373,12 +452,17 @@ impl DeviceManager {
     }
 
     pub fn set_input_source(&mut self, source_id: u8) -> Result<(), String> {
-        let (profile, transport) = self.ensure_transport()?;
-        if !profile.capabilities.input_sources.supported {
+        let (supported, cmd) = {
+            let (profile, _) = self.ensure_transport()?;
+            (
+                profile.capabilities.input_sources.supported,
+                profile.capabilities.input_sources.set_cmd,
+            )
+        };
+        if !supported {
             return Err("当前设备不支持输入源切换".to_string());
         }
-        let cmd = profile.capabilities.input_sources.set_cmd;
-        let _ = transport.send_and_recv(cmd, &[source_id], 300)?;
+        let _ = self.send_with_reconnect(cmd, &[source_id], 300)?;
         if let Some(snap) = self.last_snapshot.as_mut() {
             snap.input_source = source_id;
         }
@@ -386,12 +470,17 @@ impl DeviceManager {
     }
 
     pub fn set_eq_mode(&mut self, mode_id: u8) -> Result<(), String> {
-        let (profile, transport) = self.ensure_transport()?;
-        if !profile.capabilities.eq.supported {
+        let (supported, cmd) = {
+            let (profile, _) = self.ensure_transport()?;
+            (
+                profile.capabilities.eq.supported,
+                profile.capabilities.eq.mode_set_cmd,
+            )
+        };
+        if !supported {
             return Err("当前设备不支持硬件 EQ".to_string());
         }
-        let cmd = profile.capabilities.eq.mode_set_cmd;
-        let _ = transport.send_and_recv(cmd, &[mode_id], 300)?;
+        let _ = self.send_with_reconnect(cmd, &[mode_id], 300)?;
         if let Some(snap) = self.last_snapshot.as_mut() {
             snap.eq_mode = mode_id;
         }
@@ -399,8 +488,10 @@ impl DeviceManager {
     }
 
     pub fn set_eq_band(&mut self, band_index: u8, freq_hz: u16, gain_db: i8) -> Result<(), String> {
-        let (profile, transport) = self.ensure_transport()?;
-        let eq_cap = &profile.capabilities.eq;
+        let eq_cap = {
+            let (profile, _) = self.ensure_transport()?;
+            profile.capabilities.eq.clone()
+        };
         if !eq_cap.supported {
             return Err("当前设备不支持硬件 EQ".to_string());
         }
@@ -416,8 +507,7 @@ impl DeviceManager {
             (freq & 0xFF) as u8,
             gain_raw,
         ];
-        let cmd = eq_cap.band_set_cmd;
-        let _ = transport.send_and_recv(cmd, &payload, 300)?;
+        let _ = self.send_with_reconnect(eq_cap.band_set_cmd, &payload, 300)?;
         if let Some(snap) = self.last_snapshot.as_mut() {
             if let Some(b) = snap.eq_bands.iter_mut().find(|b| b.index == band_index) {
                 b.freq_hz = freq;
@@ -451,14 +541,15 @@ impl DeviceManager {
         brightness: u8,
         speed: u8,
     ) -> Result<(), String> {
-        let (profile, transport) = self.ensure_transport()?;
-        let cap = &profile.capabilities.lighting;
+        let cap = {
+            let (profile, _) = self.ensure_transport()?;
+            profile.capabilities.lighting.clone()
+        };
         if !cap.supported {
             return Err("当前设备不支持氛围灯控制".to_string());
         }
         let payload = [cap.profile_id, mode, r, g, b, brightness, speed];
-        let cmd = cap.set_cmd;
-        let _ = transport.send_and_recv(cmd, &payload, 300)?;
+        let _ = self.send_with_reconnect(cap.set_cmd, &payload, 300)?;
         if let Some(snap) = self.last_snapshot.as_mut() {
             snap.lighting.active_mode = mode;
             if let Some(m) = snap.lighting.modes.iter_mut().find(|m| m.mode_id == mode) {

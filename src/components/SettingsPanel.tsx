@@ -31,6 +31,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     liveRunning?: boolean;
   }[] = [
     {
+      key: "auto_reconnect",
+      title: "R20 自动断线重连（推荐）",
+      desc: "拔插 USB 线、电脑休眠唤醒或短暂掉线后自动重新枚举路径并握手恢复，无需手动刷新。",
+      persistence: "仅作用于漫步者设备",
+      liveRunning: runtime.connection_guard_running,
+    },
+    {
+      key: "keep_alive_heartbeat",
+      title: "R20 专属防休眠心跳保活（推荐）",
+      desc: "空闲时每 20 秒发 1 包 2ms 只读心跳，防止 Windows 将 R20 控制接口挂起省电（不改任何系统全局电源设置）。",
+      persistence: "零闪存损耗 · 仅保活 R20",
+      liveRunning: runtime.connection_guard_running,
+    },
+    {
       key: "pc_dsp_enabled",
       title: "PC 系统级旗舰 DSP（Equalizer APO）",
       desc: "桌面声学补偿、70Hz 防拍边低切、无限段 PEQ、虚拟低音、声场展宽与深夜模式。",

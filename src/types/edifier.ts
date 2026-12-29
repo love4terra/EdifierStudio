@@ -137,6 +137,8 @@ export interface DeviceSnapshot {
 }
 
 export interface FeatureToggles {
+  auto_reconnect: boolean;
+  keep_alive_heartbeat: boolean;
   pc_dsp_enabled: boolean;
   dynamic_loudness: boolean;
   music_rhythm: boolean;
@@ -148,6 +150,7 @@ export interface FeatureToggles {
 }
 
 export interface ServiceRuntimeStatus {
+  connection_guard_running: boolean;
   music_rhythm_running: boolean;
   ambilight_running: boolean;
   dynamic_loudness_running: boolean;

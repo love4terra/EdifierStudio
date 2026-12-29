@@ -141,6 +141,59 @@ fn refresh_device(state: State<AppState>) -> Result<DeviceSnapshot, String> {
     state.device.lock().unwrap().refresh_state()
 }
 
+/// Scoped USB soft-reset ONLY for the target Edifier VID/PID composite device (never affects other USB devices).
+/// Equivalent to physically unplugging and replugging the R20 USB cable when its MCU HID endpoint stalls.
+#[tauri::command]
+fn soft_reset_usb_device(state: State<AppState>) -> Result<DeviceSnapshot, String> {
+    let (vid, pid) = {
+        let dev = state.device.lock().unwrap();
+        let profile = dev
+            .active_profile()
+            .or_else(|| dev.registry.get("edifier_r20"));
+        match profile.map(|p| &p.transport) {
+            Some(crate::protocol::profile::TransportConfig::UsbHid { vid, pid, .. }) => (*vid, *pid),
+            _ => (0x2D99u16, 0xA121u16),
+        }
+    };
+
+    // Release our own HID handle cleanly before restarting the USB device.
+    {
+        state.services.lock().unwrap().stop_music_rhythm();
+        state.services.lock().unwrap().stop_ambilight();
+        state.device.lock().unwrap().disconnect();
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Command;
+        let pattern = format!("USB\\VID_{vid:04X}&PID_{pid:04X}*");
+        let ps_cmd = format!(
+            "$ids = (Get-PnpDevice | Where-Object {{ $_.InstanceId -like '{pattern}' }}).InstanceId; \
+             if (-not $ids) {{ throw 'NOT_FOUND' }}; \
+             foreach ($id in $ids) {{ pnputil /restart-device \"$id\" | Out-Null }}"
+        );
+        let status = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -Command \"{}\"'",
+                    ps_cmd.replace('"', "\\\"")
+                ),
+            ])
+            .status()
+            .map_err(|e| format!("拉起 USB 软复位授权失败: {e}"))?;
+
+        if !status.success() {
+            return Err("USB 软复位已取消或未获管理员授权。".to_string());
+        }
+    }
+
+    // Wait briefly for Windows to finish re-enumerating the restarted R20 USB interface.
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    state.device.lock().unwrap().connect(None)
+}
+
 #[tauri::command]
 fn set_volume(state: State<AppState>, level: u8) -> Result<u8, String> {
     state.device.lock().unwrap().set_volume(level)
@@ -486,6 +539,7 @@ pub fn run() {
             disconnect_device,
             get_device_snapshot,
             refresh_device,
+            soft_reset_usb_device,
             set_volume,
             set_input_source,
             set_eq_mode,

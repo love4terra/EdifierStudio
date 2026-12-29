@@ -29,6 +29,7 @@ import type {
 } from "./types/edifier";
 
 const EMPTY_RUNTIME: ServiceRuntimeStatus = {
+  connection_guard_running: false,
   music_rhythm_running: false,
   ambilight_running: false,
   dynamic_loudness_running: false,
@@ -39,6 +40,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [snapshot, setSnapshot] = useState<DeviceSnapshot | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [resettingUsb, setResettingUsb] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [runtime, setRuntime] = useState<ServiceRuntimeStatus>(EMPTY_RUNTIME);
   const [profiles, setProfiles] = useState<DeviceProfile[]>([]);
@@ -125,6 +127,17 @@ export default function App() {
         }
 
         unlisteners.push(await api.onServiceStatus((s) => mounted && setRuntime(s)));
+        unlisteners.push(
+          await api.onDeviceStateChanged((snap) => {
+            if (!mounted) return;
+            setSnapshot(snap);
+            if (snap?.connected) {
+              notify(`已自动重新连接 ${snap.device_name} (${snap.firmware_version})`);
+            } else {
+              notify("检测到音箱连接已断开，正在自动重连...", "err");
+            }
+          })
+        );
         unlisteners.push(await api.onRhythmTelemetry((t) => mounted && setRhythmTelemetry(t)));
         unlisteners.push(await api.onAmbilightTelemetry((t) => mounted && setAmbilightTelemetry(t)));
         unlisteners.push(await api.onLoudnessTelemetry((t) => mounted && setLoudnessTelemetry(t)));
@@ -369,7 +382,22 @@ export default function App() {
     }
   };
 
+  const handleSoftResetUsb = async () => {
+    setResettingUsb(true);
+    try {
+      const snap = await api.softResetUsbDevice();
+      setSnapshot(snap);
+      notify(`R20 USB 软复位成功，已重新连接 ${snap.device_name}`);
+    } catch (err) {
+      notify(String(err), "err");
+    } finally {
+      setResettingUsb(false);
+    }
+  };
+
   const toggles: FeatureToggles = config?.toggles ?? {
+    auto_reconnect: true,
+    keep_alive_heartbeat: true,
     pc_dsp_enabled: false,
     dynamic_loudness: false,
     music_rhythm: false,
@@ -398,9 +426,11 @@ export default function App() {
             <DashboardPanel
               snapshot={snapshot}
               connecting={connecting}
+              resettingUsb={resettingUsb}
               toggles={toggles}
               runtime={runtime}
               onConnect={() => connect()}
+              onSoftResetUsb={handleSoftResetUsb}
               onRefresh={async () => {
                 try {
                   const snap = await api.refreshDevice();
