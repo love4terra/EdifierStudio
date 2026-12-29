@@ -5,18 +5,13 @@ use std::path::PathBuf;
 use crate::dsp::equalizer_apo::DspConfig;
 use crate::protocol::device::EqBand;
 
-fn default_true() -> bool {
-    true
-}
-
 /// Independent feature kill switches.
-/// Heavy/background modules default to OFF; R20-only reconnect & anti-suspend heartbeat can also be toggled freely.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Every background module defaults to OFF (0 background threads by default!).
+/// On-demand reconnect when changing any setting is always active with zero background overhead.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct FeatureToggles {
-    #[serde(default = "default_true")]
     pub auto_reconnect: bool,
-    #[serde(default = "default_true")]
     pub keep_alive_heartbeat: bool,
     pub pc_dsp_enabled: bool,
     pub dynamic_loudness: bool,
@@ -26,23 +21,6 @@ pub struct FeatureToggles {
     pub minimize_to_tray: bool,
     pub autostart: bool,
     pub global_shortcuts: bool,
-}
-
-impl Default for FeatureToggles {
-    fn default() -> Self {
-        Self {
-            auto_reconnect: true,
-            keep_alive_heartbeat: true,
-            pc_dsp_enabled: false,
-            dynamic_loudness: false,
-            music_rhythm: false,
-            ambilight: false,
-            auto_profile: false,
-            minimize_to_tray: false,
-            autostart: false,
-            global_shortcuts: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

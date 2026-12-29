@@ -396,8 +396,8 @@ export default function App() {
   };
 
   const toggles: FeatureToggles = config?.toggles ?? {
-    auto_reconnect: true,
-    keep_alive_heartbeat: true,
+    auto_reconnect: false,
+    keep_alive_heartbeat: false,
     pc_dsp_enabled: false,
     dynamic_loudness: false,
     music_rhythm: false,

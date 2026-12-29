@@ -32,16 +32,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }[] = [
     {
       key: "auto_reconnect",
-      title: "R20 自动断线重连（推荐）",
-      desc: "拔插 USB 线、电脑休眠唤醒或短暂掉线后自动重新枚举路径并握手恢复，无需手动刷新。",
-      persistence: "仅作用于漫步者设备",
+      title: "后台定时轮询自动重连（可选，默认关闭）",
+      desc: "关闭时仍支持「更改设置时自动按需重连唤醒（0 后台占用）」；仅在需要拔插 USB 后页面自动秒变已连接时开启。",
+      persistence: "默认关闭 · 按需开启",
       liveRunning: runtime.connection_guard_running,
     },
     {
       key: "keep_alive_heartbeat",
-      title: "R20 专属防休眠心跳保活（推荐）",
-      desc: "空闲时每 20 秒发 1 包 2ms 只读心跳，防止 Windows 将 R20 控制接口挂起省电（不改任何系统全局电源设置）。",
-      persistence: "零闪存损耗 · 仅保活 R20",
+      title: "R20 专属防休眠心跳保活（可选，默认关闭）",
+      desc: "仅当遇到 Windows 息屏后 R20 频繁睡死时再开启：空闲每 20 秒发 1 包 2ms 只读心跳，不改任何系统全局电源设置。",
+      persistence: "默认关闭 · 仅保活 R20",
       liveRunning: runtime.connection_guard_running,
     },
     {

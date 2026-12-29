@@ -575,13 +575,15 @@ impl DeviceManager {
     }
 
     pub fn set_channel_swap(&mut self, option_id: u8) -> Result<(), String> {
-        let (profile, transport) = self.ensure_transport()?;
-        let cap = &profile.capabilities.channel_swap;
+        let cap = {
+            let (profile, _) = self.ensure_transport()?;
+            profile.capabilities.channel_swap.clone()
+        };
         if !cap.supported {
             return Err("当前设备不支持左右声道互换".to_string());
         }
         // Live-verified on R20: 0xBC takes 2 bytes [table_id(0x04), option_id(0x01|0x02)].
-        let _ = transport.send_and_recv(cap.set_cmd, &[cap.table_id, option_id], 300)?;
+        let _ = self.send_with_reconnect(cap.set_cmd, &[cap.table_id, option_id], 300)?;
         if let Some(snap) = self.last_snapshot.as_mut() {
             snap.channel_mode = option_id;
         }
@@ -589,14 +591,16 @@ impl DeviceManager {
     }
 
     pub fn set_prompt_tone(&mut self, enabled: bool) -> Result<(), String> {
-        let (profile, transport) = self.ensure_transport()?;
-        let cap = &profile.capabilities.prompt_tone;
+        let cap = {
+            let (profile, _) = self.ensure_transport()?;
+            profile.capabilities.prompt_tone.clone()
+        };
         if !cap.supported {
             return Err("当前设备不支持提示音设置".to_string());
         }
         // Live-verified on R20: 0x87 takes 2 bytes [table_id(0x02), enabled(0x00|0x01)].
         let val = if enabled { 0x01 } else { 0x00 };
-        let _ = transport.send_and_recv(cap.set_cmd, &[cap.table_id, val], 300)?;
+        let _ = self.send_with_reconnect(cap.set_cmd, &[cap.table_id, val], 300)?;
         if let Some(snap) = self.last_snapshot.as_mut() {
             snap.prompt_tone_enabled = enabled;
         }
@@ -604,15 +608,17 @@ impl DeviceManager {
     }
 
     pub fn set_timed_shutdown(&mut self, minutes: u8) -> Result<(), String> {
-        let (profile, transport) = self.ensure_transport()?;
-        let cap = &profile.capabilities.timed_shutdown;
+        let cap = {
+            let (profile, _) = self.ensure_transport()?;
+            profile.capabilities.timed_shutdown.clone()
+        };
         if !cap.supported {
             return Err("当前设备不支持定时关机".to_string());
         }
         if minutes == 0 {
-            let _ = transport.send_and_recv(cap.cancel_cmd, &[], 300);
+            let _ = self.send_with_reconnect(cap.cancel_cmd, &[], 300)?;
         } else {
-            let _ = transport.send_and_recv(cap.set_cmd, &[minutes], 300);
+            let _ = self.send_with_reconnect(cap.set_cmd, &[minutes], 300)?;
         }
         if let Some(snap) = self.last_snapshot.as_mut() {
             snap.timed_shutdown_raw = minutes;

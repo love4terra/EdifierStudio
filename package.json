@@ -1,7 +1,7 @@
 {
   "name": "edifier-studio",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Ultra-lightweight flagship acoustic & RGB controller for EDIFIER R20 and extensible Edifier audio devices",
   "type": "module",
   "scripts": {
