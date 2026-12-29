@@ -120,12 +120,92 @@ impl Default for DspConfig {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn read_registry_sz(subkey: &str, value_name: &str) -> Option<String> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    const HKEY_LOCAL_MACHINE: isize = -2147483646; // 0x80000002
+    const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+    const RRF_RT_REG_EXPAND_SZ: u32 = 0x0000_0004;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut c_void,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+
+    let sub_w: Vec<u16> = std::ffi::OsStr::new(subkey)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let val_w: Vec<u16> = std::ffi::OsStr::new(value_name)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut buf = [0u16; 512];
+    let mut byte_len: u32 = (buf.len() * 2) as u32;
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            sub_w.as_ptr(),
+            val_w.as_ptr(),
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr() as *mut c_void,
+            &mut byte_len,
+        )
+    };
+    if rc != 0 || byte_len < 2 {
+        return None;
+    }
+    let wchar_len = (byte_len as usize / 2).saturating_sub(1);
+    let s = String::from_utf16_lossy(&buf[..wchar_len]).trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
+}
+
 pub fn find_apo_config_dir() -> Option<PathBuf> {
-    let candidates = [
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    // 1. Authoritative: Windows Registry keys written by official Equalizer APO installer
+    #[cfg(target_os = "windows")]
+    {
+        for subkey in [r"SOFTWARE\EqualizerAPO", r"SOFTWARE\WOW6432Node\EqualizerAPO"] {
+            if let Some(cfg_path) = read_registry_sz(subkey, "ConfigPath") {
+                candidates.push(PathBuf::from(cfg_path));
+            }
+            if let Some(inst_path) = read_registry_sz(subkey, "InstallPath") {
+                candidates.push(PathBuf::from(inst_path).join("config"));
+            }
+        }
+    }
+
+    // 2. Portable / co-located alongside our executable (e.g., <dir>/apo/config)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            candidates.push(exe_dir.join("apo").join("config"));
+            if let Some(parent) = exe_dir.parent() {
+                candidates.push(parent.join("apo").join("config"));
+            }
+        }
+    }
+
+    // 3. Common standard install locations across C: and D:
+    candidates.extend([
         PathBuf::from(r"C:\Program Files\EqualizerAPO\config"),
         PathBuf::from(r"C:\Program Files (x86)\EqualizerAPO\config"),
         PathBuf::from(r"D:\Program Files\EqualizerAPO\config"),
-    ];
+        PathBuf::from(r"D:\EqualizerAPO\config"),
+    ]);
+
     for dir in candidates {
         if dir.is_dir() && dir.join("config.txt").exists() {
             return Some(dir);
@@ -206,7 +286,27 @@ pub fn hook_apo_config() -> Result<ApoStatus, String> {
             fs::write(&studio_cfg, "# Edifier Studio DSP Engine (Idle)\n")?;
         }
         if !already_hooked {
-            let mut updated = existing.clone();
+            // If this is a stock fresh Equalizer APO config.txt, comment out the factory demo lines
+            // (`Preamp: -6 dB` and `Include: example.txt`) so they don't cut volume by 6 dB unexpectedly.
+            let is_stock_demo = existing.contains("Include: example.txt")
+                && existing.contains("Preamp: -6 dB")
+                && existing.lines().count() <= 6;
+            let mut updated = if is_stock_demo {
+                existing
+                    .lines()
+                    .map(|l| {
+                        let t = l.trim();
+                        if t == "Preamp: -6 dB" || t == "Include: example.txt" {
+                            format!("# (disabled by Edifier Studio) {l}")
+                        } else {
+                            l.to_string()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                existing.clone()
+            };
             if !updated.ends_with('\n') && !updated.is_empty() {
                 updated.push('\n');
             }

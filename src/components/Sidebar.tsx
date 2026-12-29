@@ -57,7 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <div>
             <h1 className="text-sm font-semibold tracking-wide text-zinc-100">EDIFIER STUDIO</h1>
-            <p className="text-[11px] text-zinc-500">轻量旗舰声学控制台 v1.0.3</p>
+            <p className="text-[11px] text-zinc-500">轻量旗舰声学控制台 v1.0.4</p>
           </div>
         </div>
 
