@@ -139,6 +139,7 @@ export interface DeviceSnapshot {
 export interface FeatureToggles {
   auto_reconnect: boolean;
   keep_alive_heartbeat: boolean;
+  auto_flat_eq_on_dsp: boolean;
   pc_dsp_enabled: boolean;
   dynamic_loudness: boolean;
   music_rhythm: boolean;

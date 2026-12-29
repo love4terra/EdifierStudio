@@ -13,6 +13,7 @@ use crate::protocol::device::EqBand;
 pub struct FeatureToggles {
     pub auto_reconnect: bool,
     pub keep_alive_heartbeat: bool,
+    pub auto_flat_eq_on_dsp: bool,
     pub pc_dsp_enabled: bool,
     pub dynamic_loudness: bool,
     pub music_rhythm: bool,
@@ -164,8 +165,8 @@ pub fn default_r20_hardware_presets() -> Vec<SavedEqPreset> {
     vec![
         SavedEqPreset {
             id: "r20_flat".to_string(),
-            name: "原厂平直参考".to_string(),
-            description: "R20 出厂 6 段默认频点归零（62 / 250 / 1k / 4k / 8k / 16kHz）".to_string(),
+            name: "平直".to_string(),
+            description: "各频段归零，保持音箱原始声音".to_string(),
             builtin: true,
             bands: vec![
                 EqBand { index: 0, freq_hz: 62, gain_db: 0 },
@@ -178,8 +179,8 @@ pub fn default_r20_hardware_presets() -> Vec<SavedEqPreset> {
         },
         SavedEqPreset {
             id: "r20_desk_clean".to_string(),
-            name: "R20 桌面防嗡声补偿（硬件级）".to_string(),
-            description: "利用 R20 自定义频点，精准削减 180Hz 桌面反射轰鸣并轻提 3kHz 人声与 12kHz 空气感".to_string(),
+            name: "桌面防闷".to_string(),
+            description: "减轻桌面摆放带来的低音轰鸣，声音更干净".to_string(),
             builtin: true,
             bands: vec![
                 EqBand { index: 0, freq_hz: 85, gain_db: 1 },
@@ -192,8 +193,8 @@ pub fn default_r20_hardware_presets() -> Vec<SavedEqPreset> {
         },
         SavedEqPreset {
             id: "r20_vocal_podcast".to_string(),
-            name: "网课 / 播客清晰人声".to_string(),
-            description: "收紧 160Hz 以下底噪浑浊，显著提亮 2.5k–4kHz 语音清晰度".to_string(),
+            name: "清晰人声".to_string(),
+            description: "突出语音对白，适合网课、会议和播客".to_string(),
             builtin: true,
             bands: vec![
                 EqBand { index: 0, freq_hz: 70, gain_db: -3 },
@@ -206,8 +207,8 @@ pub fn default_r20_hardware_presets() -> Vec<SavedEqPreset> {
         },
         SavedEqPreset {
             id: "r20_warm_night".to_string(),
-            name: "深夜小音量等响度氛围".to_string(),
-            description: "低音量下适度补强 95Hz 温暖低频与 11kHz 细节，降低 2.5kHz 刺耳感".to_string(),
+            name: "夜间柔和".to_string(),
+            description: "小音量下更温暖饱满，不刺耳".to_string(),
             builtin: true,
             bands: vec![
                 EqBand { index: 0, freq_hz: 95, gain_db: 3 },
@@ -220,8 +221,8 @@ pub fn default_r20_hardware_presets() -> Vec<SavedEqPreset> {
         },
         SavedEqPreset {
             id: "r20_fps_clarity".to_string(),
-            name: "电竞听声辨位".to_string(),
-            description: "压低爆炸轰鸣，强化 2k–6kHz 脚步与换弹细节".to_string(),
+            name: "游戏听声".to_string(),
+            description: "减少低频干扰，突出脚步和枪声细节".to_string(),
             builtin: true,
             bands: vec![
                 EqBand { index: 0, freq_hz: 75, gain_db: -3 },

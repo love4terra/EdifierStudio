@@ -72,7 +72,7 @@ export default function App() {
       try {
         const snap = await api.connectDevice(profileId);
         setSnapshot(snap);
-        notify(`已连接 ${snap.device_name} (${snap.firmware_version})`);
+        notify(`已连接 ${snap.device_name}`);
       } catch (err) {
         notify(String(err), "err");
       } finally {
@@ -132,9 +132,9 @@ export default function App() {
             if (!mounted) return;
             setSnapshot(snap);
             if (snap?.connected) {
-              notify(`已自动重新连接 ${snap.device_name} (${snap.firmware_version})`);
+              notify(`已重新连接 ${snap.device_name}`);
             } else {
-              notify("检测到音箱连接已断开，正在自动重连...", "err");
+              notify("音箱连接已断开", "err");
             }
           })
         );
@@ -155,6 +155,7 @@ export default function App() {
 
   const handleToggleFeature = async (patch: Partial<FeatureToggles>) => {
     if (!config) return;
+    const prevDspOn = config.toggles.pc_dsp_enabled;
     const nextToggles: FeatureToggles = { ...config.toggles, ...patch };
     try {
       const [saved, rt] = await api.updateFeatureToggles(nextToggles);
@@ -163,6 +164,13 @@ export default function App() {
       const preview = await api.previewDspConfig(config.dsp);
       setDspPreview(preview);
       await refreshApo();
+      if (!prevDspOn && saved.pc_dsp_enabled && saved.auto_flat_eq_on_dsp) {
+        const updatedSnap = await api.getDeviceSnapshot();
+        if (updatedSnap) {
+          setSnapshot(updatedSnap);
+          notify("已开启电脑音效，并将音箱均衡器归零平直");
+        }
+      }
     } catch (err) {
       notify(String(err), "err");
     }
@@ -201,7 +209,7 @@ export default function App() {
     try {
       await api.setChannelSwap(optionId);
       setSnapshot({ ...snapshot, channel_mode: optionId });
-      notify("左右声道配置已写入硬件");
+      notify("左右声道已更新");
     } catch (err) {
       notify(String(err), "err");
     }
@@ -223,7 +231,7 @@ export default function App() {
     try {
       await api.setTimedShutdown(minutes);
       setSnapshot({ ...snapshot, timed_shutdown_raw: minutes });
-      notify(minutes === 0 ? "已取消定时关机" : `已设定 ${minutes} 分钟后自动关机`);
+      notify(minutes === 0 ? "已关闭定时关机" : `将在 ${minutes} 分钟后自动待机`);
     } catch (err) {
       notify(String(err), "err");
     }
@@ -268,10 +276,18 @@ export default function App() {
     setSnapshot({ ...snapshot, eq_mode: 3, eq_bands: bands });
     try {
       await api.applyEqBands(bands);
-      notify("6 段硬件 EQ 已写入音箱芯片");
+      notify("均衡器已应用至音箱");
     } catch (err) {
       notify(String(err), "err");
     }
+  };
+
+  const handleFlattenHardwareEq = async () => {
+    if (!snapshot) return;
+    const defaultFreqs = snapshot.profile.capabilities.eq.default_freqs_hz;
+    const freqs = defaultFreqs.length > 0 ? defaultFreqs : [62, 250, 1000, 4000, 8000, 16000];
+    const flat: EqBand[] = freqs.map((freq_hz, index) => ({ index, freq_hz, gain_db: 0 }));
+    await handleApplyEqPreset(flat);
   };
 
   const handleSavePresets = async (presets: SavedEqPreset[]) => {
@@ -279,7 +295,7 @@ export default function App() {
     try {
       const saved = await api.saveEqPresets(presets);
       setConfig({ ...config, eq_presets: saved });
-      notify("预设库已保存");
+      notify("预设已保存");
     } catch (err) {
       notify(String(err), "err");
     }
@@ -347,7 +363,7 @@ export default function App() {
         const rendered = await api.updateDspConfig(config.dsp);
         setDspPreview(rendered);
       }
-      notify("Equalizer APO 挂载成功！");
+      notify("Equalizer APO 已关联就绪");
     } catch (err) {
       notify(String(err), "err");
     }
@@ -376,7 +392,7 @@ export default function App() {
     try {
       const saved = await api.saveAutoRules(rules);
       setConfig({ ...config, auto_rules: saved });
-      notify("联动规则已保存");
+      notify("规则已保存");
     } catch (err) {
       notify(String(err), "err");
     }
@@ -387,7 +403,7 @@ export default function App() {
     try {
       const snap = await api.softResetUsbDevice();
       setSnapshot(snap);
-      notify(`R20 USB 软复位成功，已重新连接 ${snap.device_name}`);
+      notify(`已重置 USB 并重新连接 ${snap.device_name}`);
     } catch (err) {
       notify(String(err), "err");
     } finally {
@@ -398,6 +414,7 @@ export default function App() {
   const toggles: FeatureToggles = config?.toggles ?? {
     auto_reconnect: false,
     keep_alive_heartbeat: false,
+    auto_flat_eq_on_dsp: false,
     pc_dsp_enabled: false,
     dynamic_loudness: false,
     music_rhythm: false,
@@ -408,34 +425,59 @@ export default function App() {
     global_shortcuts: false,
   };
 
+  const defaultDsp: DspConfig = config?.dsp ?? {
+    target_endpoint: "EDIFIER R20",
+    preamp_db: 0,
+    auto_preamp: true,
+    desktop_correction: {
+      enabled: true,
+      wall_distance: "close",
+      desk_placement: "flat_desk",
+      desk_material: "wood",
+      highpass_protection: true,
+      highpass_hz: 70,
+    },
+    virtual_bass: false,
+    virtual_bass_amount: 0.45,
+    stereo_widener: false,
+    stereo_width: 0.35,
+    vocal_clarity: false,
+    late_night_mode: false,
+    peq_enabled: false,
+    peq_bands: [],
+  };
+
+  const hardwareEqIsFlat = Boolean(
+    snapshot && snapshot.eq_mode === 3 && snapshot.eq_bands.every((b) => b.gain_db === 0)
+  );
+
   return (
-    <div className="h-screen w-screen flex bg-[#0b0d12] text-zinc-100 overflow-hidden">
+    <div className="h-screen w-screen flex bg-[#202020] text-white overflow-hidden">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         snapshot={snapshot}
         connecting={connecting}
         onReconnect={() => connect()}
-        runtime={runtime}
-        dspEnabled={toggles.pc_dsp_enabled}
       />
 
-      <main className="flex-1 overflow-y-auto p-6 relative">
-        <div className="max-w-5xl mx-auto pb-8">
+      <main className="flex-1 bg-[#272727] rounded-tl-[8px] border-t border-l border-white/[0.06] overflow-y-auto px-8 py-6 relative">
+        <div className="max-w-[920px] mx-auto pb-10">
           {activeTab === "dashboard" && (
             <DashboardPanel
               snapshot={snapshot}
               connecting={connecting}
               resettingUsb={resettingUsb}
               toggles={toggles}
-              runtime={runtime}
+              dsp={defaultDsp}
+              hardwareEqIsFlat={hardwareEqIsFlat}
               onConnect={() => connect()}
               onSoftResetUsb={handleSoftResetUsb}
               onRefresh={async () => {
                 try {
                   const snap = await api.refreshDevice();
                   setSnapshot(snap);
-                  notify("硬件状态已同步");
+                  notify("状态已刷新");
                 } catch (err) {
                   notify(String(err), "err");
                 }
@@ -445,6 +487,7 @@ export default function App() {
               onSetChannel={handleSetChannel}
               onSetPromptTone={handleSetPromptTone}
               onSetTimedShutdown={handleSetTimedShutdown}
+              onFlattenHardwareEq={handleFlattenHardwareEq}
               onNavigate={setActiveTab}
             />
           )}
@@ -453,10 +496,13 @@ export default function App() {
             <EqPanel
               snapshot={snapshot}
               presets={config?.eq_presets ?? []}
+              pcDspEnabled={toggles.pc_dsp_enabled}
+              hardwareEqIsFlat={hardwareEqIsFlat}
               onSetEqMode={handleSetEqMode}
               onSetEqBand={handleSetEqBand}
               onApplyPreset={handleApplyEqPreset}
               onSavePresets={handleSavePresets}
+              onFlattenHardwareEq={handleFlattenHardwareEq}
             />
           )}
 
@@ -486,12 +532,14 @@ export default function App() {
               loudness={config.loudness}
               loudnessTelemetry={loudnessTelemetry}
               renderedPreview={dspPreview}
+              hardwareEqIsFlat={hardwareEqIsFlat}
               onToggleFeature={handleToggleFeature}
               onRefreshApo={refreshApo}
               onHookApo={handleHookApo}
               onDownloadApo={() => api.openApoDownload().catch((e) => notify(String(e), "err"))}
               onUpdateDsp={handleUpdateDsp}
               onUpdateLoudness={handleUpdateLoudness}
+              onFlattenHardwareEq={handleFlattenHardwareEq}
             />
           )}
 
@@ -519,13 +567,13 @@ export default function App() {
           )}
         </div>
 
-        {/* Subtle Floating Toast */}
+        {/* Native WinUI 3 Flyout Toast */}
         {toast && (
           <div
-            className={`fixed bottom-5 right-6 px-4 py-2.5 rounded-xl text-xs font-medium border shadow-2xl backdrop-blur-md transition ${
+            className={`fixed bottom-5 right-6 px-4 py-2.5 rounded-[6px] text-[13px] border shadow-xl transition ${
               toast.kind === "err"
-                ? "bg-rose-950/90 border-rose-500/40 text-rose-200"
-                : "bg-zinc-900/95 border-amber-400/35 text-amber-200"
+                ? "bg-[#442726] border-[#ff99a4]/35 text-white"
+                : "bg-[#2c2c2c] border-white/15 text-white/95"
             }`}
           >
             {toast.text}

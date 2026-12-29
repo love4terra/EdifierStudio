@@ -248,7 +248,7 @@ impl DeviceManager {
             self.transport = None;
             self.last_snapshot = None;
             return Err(
-                "已检测到 R20 USB 接口，但音箱 HID 通道未响应（常见于音箱固件 USB 挂起）。请拔插一次 R20 USB 线后点击「扫描并秒连设备」即可恢复。"
+                "已检测到音箱 USB 接口，但控制通道未响应。可尝试点击「重置音箱 USB」，或重新插拔 USB 线后再点击「重新连接」。"
                     .to_string(),
             );
         }

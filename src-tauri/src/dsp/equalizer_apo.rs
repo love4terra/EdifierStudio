@@ -222,7 +222,7 @@ pub fn inspect_apo_status() -> ApoStatus {
             hooked: false,
             writable: false,
             active_filter_count: 0,
-            message: "未检测到 Equalizer APO。安装后即可解锁「关闭软件依然全局生效」的 PC 系统级桌面声学补偿与无限段 PEQ。".to_string(),
+            message: "未检测到 Equalizer APO，请先下载安装。".to_string(),
         };
     };
 
@@ -250,11 +250,11 @@ pub fn inspect_apo_status() -> ApoStatus {
     };
 
     let message = if hooked && writable {
-        "Equalizer APO 已就绪并成功挂载，所有静态声学滤波在关闭本软件后依然全局生效。".to_string()
+        "已关联并就绪，关闭软件后静态音效依然生效。".to_string()
     } else if hooked {
-        "已挂载，但当前无权写入 Program Files 目录，请点击「一键授权目录」或以管理员运行一次。".to_string()
+        "已关联，但缺少配置目录写入权限，请点击「一键关联配置」授权。".to_string()
     } else {
-        "已检测到 Equalizer APO，点击「一键挂载配置」即可接入本控制台。".to_string()
+        "已检测到安装目录，点击「一键关联配置」即可接入。".to_string()
     };
 
     ApoStatus {
@@ -566,7 +566,7 @@ pub fn apply_apo_config(
         let target = dir.join(INCLUDE_FILENAME);
         // Atomic-style write so Equalizer APO hot-reloads cleanly in <10ms
         fs::write(&target, &rendered)
-            .map_err(|e| format!("写入 {} 失败（可点击「一键挂载授权」）: {e}", target.display()))?;
+            .map_err(|e| format!("写入 {} 失败（可点击「一键关联配置」）: {e}", target.display()))?;
     }
     Ok(rendered)
 }

@@ -323,6 +323,30 @@ fn update_feature_toggles(
         cfg.dsp.clone()
     };
 
+    // Optional convenience: flatten hardware EQ to 0 dB when enabling PC DSP to prevent double-EQ stacking.
+    if toggles.pc_dsp_enabled && !prev.pc_dsp_enabled && toggles.auto_flat_eq_on_dsp {
+        if let Ok(mut dev) = state.device.lock() {
+            if let Some(snap) = dev.last_snapshot().cloned() {
+                if snap.profile.capabilities.eq.supported {
+                    let flat: Vec<EqBand> = snap
+                        .profile
+                        .capabilities
+                        .eq
+                        .default_freqs_hz
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &f)| EqBand {
+                            index: i as u8,
+                            freq_hz: f,
+                            gain_db: 0,
+                        })
+                        .collect();
+                    let _ = dev.apply_eq_bands(&flat);
+                }
+            }
+        }
+    }
+
     // Update Equalizer APO config (or bypass cleanly if pc_dsp_enabled turned off).
     let acoustic = active_acoustic(&state);
     let _ = apply_apo_config(&dsp_cfg, &acoustic, toggles.pc_dsp_enabled, None);

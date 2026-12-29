@@ -1,6 +1,6 @@
 [package]
 name = "edifier-studio"
-version = "1.0.4"
+version = "1.1.0"
 description = "Ultra-lightweight flagship acoustic & RGB controller for EDIFIER R20 and extensible Edifier devices"
 authors = ["Edifier Studio Contributors"]
 license = "MIT"

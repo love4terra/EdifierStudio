@@ -28,8 +28,8 @@
       "set_cmd": 98,
       "table_id": 4,
       "options": [
-        { "id": 2, "key": "usb", "label": "USB 声卡", "description": "一线通无损数字音频" },
-        { "id": 1, "key": "bluetooth", "label": "蓝牙 6.0", "description": "无线双设备蓝牙连接" }
+        { "id": 2, "key": "usb", "label": "USB", "description": "电脑 USB 音频" },
+        { "id": 1, "key": "bluetooth", "label": "蓝牙", "description": "蓝牙音频连接" }
       ]
     },
     "eq": {
@@ -42,7 +42,7 @@
         { "id": 0, "key": "music", "label": "音乐", "description": "均衡自然，适合日常听歌" },
         { "id": 1, "key": "game", "label": "游戏", "description": "突出脚步声与空间层次" },
         { "id": 2, "key": "movie", "label": "电影", "description": "增强低频动态与影院包围感" },
-        { "id": 3, "key": "diy", "label": "DIY 自定义", "description": "6 段可调中心频点硬件 EQ" }
+        { "id": 3, "key": "diy", "label": "自定义", "description": "6 段自定义均衡器" }
       ],
       "band_count": 6,
       "custom_frequency": true,
