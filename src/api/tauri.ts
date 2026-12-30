@@ -15,6 +15,9 @@ import type {
   FeatureToggles,
   LoudnessConfig,
   LoudnessTelemetry,
+  MediaColorConfig,
+  MediaColorTelemetry,
+  MediaSessionInfo,
   MusicRhythmConfig,
   RhythmTelemetry,
   SavedEqPreset,
@@ -60,6 +63,9 @@ export const api = {
     invoke<void>("update_music_rhythm_config", { rhythm }),
   updateAmbilightConfig: (ambilight: AmbilightConfig) =>
     invoke<void>("update_ambilight_config", { ambilight }),
+  updateMediaColorConfig: (mediaColor: MediaColorConfig) =>
+    invoke<void>("update_media_color_config", { mediaColor }),
+  listMediaSessions: () => invoke<MediaSessionInfo[]>("list_media_sessions"),
   updateLoudnessConfig: (loudness: LoudnessConfig) =>
     invoke<void>("update_loudness_config", { loudness }),
   saveAutoRules: (rules: AutoProfileRule[]) =>
@@ -79,6 +85,8 @@ export const api = {
     listen<RhythmTelemetry>("rhythm-telemetry", (e) => cb(e.payload)),
   onAmbilightTelemetry: (cb: (t: AmbilightTelemetry) => void): Promise<UnlistenFn> =>
     listen<AmbilightTelemetry>("ambilight-telemetry", (e) => cb(e.payload)),
+  onMediaColorTelemetry: (cb: (t: MediaColorTelemetry) => void): Promise<UnlistenFn> =>
+    listen<MediaColorTelemetry>("media-color-telemetry", (e) => cb(e.payload)),
   onLoudnessTelemetry: (cb: (t: LoudnessTelemetry) => void): Promise<UnlistenFn> =>
     listen<LoudnessTelemetry>("loudness-telemetry", (e) => cb(e.payload)),
   onAutoProfileSwitched: (cb: (ev: AutoProfileEvent) => void): Promise<UnlistenFn> =>

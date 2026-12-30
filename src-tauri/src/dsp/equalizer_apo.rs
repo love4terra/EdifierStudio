@@ -267,11 +267,8 @@ pub fn inspect_apo_status() -> ApoStatus {
     }
 }
 
-/// Safely mount `Include: edifier_studio.txt` in Equalizer APO's `config.txt` without erasing user's rules.
-/// Falls back to an elevated Windows PowerShell helper if `Program Files\EqualizerAPO\config` needs UAC once.
-pub fn hook_apo_config() -> Result<ApoStatus, String> {
-    let dir = find_apo_config_dir()
-        .ok_or_else(|| "尚未安装 Equalizer APO，请先点击下载并安装 Equalizer APO。".to_string())?;
+/// Writes `edifier_studio.txt` and adds `Include: edifier_studio.txt` to `config.txt` directly.
+pub fn hook_apo_files_direct(dir: &Path) -> std::io::Result<()> {
     let main_cfg = dir.join("config.txt");
     let studio_cfg = dir.join(INCLUDE_FILENAME);
     let include_line = format!("Include: {INCLUDE_FILENAME}");
@@ -281,47 +278,78 @@ pub fn hook_apo_config() -> Result<ApoStatus, String> {
         .lines()
         .any(|l| l.trim().eq_ignore_ascii_case(&include_line));
 
-    let direct_ok = (|| -> std::io::Result<()> {
-        if !studio_cfg.exists() {
-            fs::write(&studio_cfg, "# Edifier Studio DSP Engine (Idle)\n")?;
-        }
-        if !already_hooked {
-            // If this is a stock fresh Equalizer APO config.txt, comment out the factory demo lines
-            // (`Preamp: -6 dB` and `Include: example.txt`) so they don't cut volume by 6 dB unexpectedly.
-            let is_stock_demo = existing.contains("Include: example.txt")
-                && existing.contains("Preamp: -6 dB")
-                && existing.lines().count() <= 6;
-            let mut updated = if is_stock_demo {
-                existing
-                    .lines()
-                    .map(|l| {
-                        let t = l.trim();
-                        if t == "Preamp: -6 dB" || t == "Include: example.txt" {
-                            format!("# (disabled by Edifier Studio) {l}")
-                        } else {
-                            l.to_string()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            } else {
-                existing.clone()
-            };
-            if !updated.ends_with('\n') && !updated.is_empty() {
-                updated.push('\n');
-            }
-            updated.push_str("\n# Managed by Edifier Studio\n");
-            updated.push_str(&include_line);
+    if !studio_cfg.exists() {
+        fs::write(&studio_cfg, "# Edifier Studio DSP Engine (Idle)\n")?;
+    }
+    if !already_hooked {
+        // If this is a stock fresh Equalizer APO config.txt, comment out the factory demo lines
+        // (`Preamp: -6 dB` and `Include: example.txt`) so they don't cut volume by 6 dB unexpectedly.
+        let is_stock_demo = existing.contains("Include: example.txt")
+            && existing.contains("Preamp: -6 dB")
+            && existing.lines().count() <= 6;
+        let mut updated = if is_stock_demo {
+            existing
+                .lines()
+                .map(|l| {
+                    let t = l.trim();
+                    if t == "Preamp: -6 dB" || t == "Include: example.txt" {
+                        format!("# (disabled by Edifier Studio) {l}")
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            existing
+        };
+        if !updated.ends_with('\n') && !updated.is_empty() {
             updated.push('\n');
-            fs::write(&main_cfg, updated)?;
         }
-        Ok(())
-    })();
+        updated.push_str("\n# Managed by Edifier Studio\n");
+        updated.push_str(&include_line);
+        updated.push('\n');
+        fs::write(&main_cfg, updated)?;
+    }
+    Ok(())
+}
 
-    if direct_ok.is_err() {
+/// Runs inside the elevated `--elevated-hook-apo <dir>` helper (no PowerShell, direct Win32 `icacls.exe`).
+pub fn run_elevated_hook_helper(dir: &Path) -> Result<(), String> {
+    hook_apo_files_direct(dir).map_err(|e| format!("写入 APO 配置失败: {e}"))?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let studio_cfg = dir.join(INCLUDE_FILENAME);
+        let status = Command::new("icacls.exe")
+            .args([
+                studio_cfg.to_string_lossy().as_ref(),
+                "/grant",
+                "*S-1-5-32-545:(M)",
+                "/Q",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("调用 icacls 失败: {e}"))?;
+        if !status.success() {
+            return Err("设置配置文件写入权限失败。".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Safely mount `Include: edifier_studio.txt` in Equalizer APO's `config.txt` without erasing user's rules.
+/// Falls back to native Win32 UAC elevation (our own binary `--elevated-hook-apo`) if needed — zero PowerShell.
+pub fn hook_apo_config() -> Result<ApoStatus, String> {
+    let dir = find_apo_config_dir()
+        .ok_or_else(|| "尚未安装 Equalizer APO，请先点击下载并安装 Equalizer APO。".to_string())?;
+
+    if hook_apo_files_direct(&dir).is_err() {
         #[cfg(target_os = "windows")]
         {
-            grant_and_hook_elevated(&dir)?;
+            crate::win32_native::hook_apo_elevated(&dir)?;
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -330,37 +358,6 @@ pub fn hook_apo_config() -> Result<ApoStatus, String> {
     }
 
     Ok(inspect_apo_status())
-}
-
-#[cfg(target_os = "windows")]
-fn grant_and_hook_elevated(dir: &Path) -> Result<(), String> {
-    use std::process::Command;
-    let dir_str = dir.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$dir='{dir_str}'; \
-         $main=Join-Path $dir 'config.txt'; \
-         $studio=Join-Path $dir '{INCLUDE_FILENAME}'; \
-         if (!(Test-Path $studio)) {{ Set-Content -Path $studio -Value '# Edifier Studio DSP Engine' -Encoding UTF8 }}; \
-         $txt=Get-Content -Path $main -Raw -ErrorAction SilentlyContinue; \
-         if ($txt -notmatch 'Include:\\s*{INCLUDE_FILENAME}') {{ Add-Content -Path $main -Value \"`r`n# Managed by Edifier Studio`r`nInclude: {INCLUDE_FILENAME}\" -Encoding UTF8 }}; \
-         icacls $studio /grant \"*S-1-5-32-545:(M)\" /Q"
-    );
-    let status = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -Command \"{}\"'",
-                script.replace('"', "\\\"")
-            ),
-        ])
-        .status()
-        .map_err(|e| format!("无法拉起权限授权窗口: {e}"))?;
-
-    if !status.success() {
-        return Err("授权挂载被取消或失败。".to_string());
-    }
-    Ok(())
 }
 
 /// Generate complete Equalizer APO filter config text from Edifier Studio's DSP settings.

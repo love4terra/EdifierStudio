@@ -27,7 +27,7 @@ pub fn run_loop(
             (
                 g.toggles.auto_reconnect,
                 g.toggles.keep_alive_heartbeat,
-                g.toggles.music_rhythm || g.toggles.ambilight,
+                g.toggles.music_rhythm || g.toggles.ambilight || g.toggles.media_color,
             )
         };
 

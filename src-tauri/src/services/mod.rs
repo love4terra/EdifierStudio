@@ -6,11 +6,14 @@ use tauri::{AppHandle, Emitter};
 
 use crate::config::AppConfig;
 use crate::protocol::device::DeviceManager;
+use crate::services::media_color::SharedMediaColor;
 
 pub mod ambilight;
 pub mod auto_profile;
 pub mod connection_guard;
+pub mod lighting_engine;
 pub mod loudness;
+pub mod media_color;
 pub mod music_rhythm;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -18,6 +21,7 @@ pub struct ServiceRuntimeStatus {
     pub connection_guard_running: bool,
     pub music_rhythm_running: bool,
     pub ambilight_running: bool,
+    pub media_color_running: bool,
     pub dynamic_loudness_running: bool,
     pub auto_profile_running: bool,
 }
@@ -38,8 +42,12 @@ impl RunningWorker {
 
 pub struct ServiceManager {
     connection_guard: Option<RunningWorker>,
-    music_rhythm: Option<RunningWorker>,
-    ambilight: Option<RunningWorker>,
+    lighting_engine: Option<RunningWorker>,
+    media_watcher: Option<RunningWorker>,
+    shared_media: Arc<Mutex<SharedMediaColor>>,
+    active_rhythm: bool,
+    active_ambilight: bool,
+    active_media_color: bool,
     dynamic_loudness: Option<RunningWorker>,
     auto_profile: Option<RunningWorker>,
 }
@@ -48,18 +56,24 @@ impl ServiceManager {
     pub fn new() -> Self {
         Self {
             connection_guard: None,
-            music_rhythm: None,
-            ambilight: None,
+            lighting_engine: None,
+            media_watcher: None,
+            shared_media: Arc::new(Mutex::new(SharedMediaColor::default())),
+            active_rhythm: false,
+            active_ambilight: false,
+            active_media_color: false,
             dynamic_loudness: None,
             auto_profile: None,
         }
     }
 
     pub fn status(&self) -> ServiceRuntimeStatus {
+        let engine_on = self.lighting_engine.is_some();
         ServiceRuntimeStatus {
             connection_guard_running: self.connection_guard.is_some(),
-            music_rhythm_running: self.music_rhythm.is_some(),
-            ambilight_running: self.ambilight.is_some(),
+            music_rhythm_running: engine_on && self.active_rhythm,
+            ambilight_running: engine_on && self.active_ambilight,
+            media_color_running: self.media_watcher.is_some() && self.active_media_color,
             dynamic_loudness_running: self.dynamic_loudness.is_some(),
             auto_profile_running: self.auto_profile.is_some(),
         }
@@ -71,16 +85,23 @@ impl ServiceManager {
         }
     }
 
-    pub fn stop_music_rhythm(&mut self) {
-        if let Some(mut w) = self.music_rhythm.take() {
+    pub fn stop_lighting(&mut self) {
+        if let Some(mut w) = self.lighting_engine.take() {
             w.stop_and_join();
         }
+        if let Some(mut w) = self.media_watcher.take() {
+            w.stop_and_join();
+        }
+        self.active_rhythm = false;
+        self.active_ambilight = false;
+        self.active_media_color = false;
     }
 
-    pub fn stop_ambilight(&mut self) {
-        if let Some(mut w) = self.ambilight.take() {
+    pub fn stop_media_watcher(&mut self) {
+        if let Some(mut w) = self.media_watcher.take() {
             w.stop_and_join();
         }
+        self.active_media_color = false;
     }
 
     pub fn stop_dynamic_loudness(&mut self) {
@@ -97,8 +118,7 @@ impl ServiceManager {
 
     pub fn stop_all(&mut self) {
         self.stop_connection_guard();
-        self.stop_music_rhythm();
-        self.stop_ambilight();
+        self.stop_lighting();
         self.stop_dynamic_loudness();
         self.stop_auto_profile();
     }
@@ -114,7 +134,7 @@ impl ServiceManager {
             guard.toggles.clone()
         };
 
-        // R20 Auto-Reconnect & Anti-Suspend Keep-Alive Guard
+        // R20 Auto-Reconnect & Anti-Suspend Keep-Alive Guard (default OFF)
         if toggles.auto_reconnect || toggles.keep_alive_heartbeat {
             if self.connection_guard.is_none() {
                 let stop = Arc::new(AtomicBool::new(false));
@@ -134,44 +154,56 @@ impl ServiceManager {
             self.stop_connection_guard();
         }
 
-        // Music Rhythm vs Ambilight are mutually exclusive RGB streamers.
-        if toggles.music_rhythm {
-            self.stop_ambilight();
-            if self.music_rhythm.is_none() {
+        // Media Cover Color Watcher (only spawns when media_color is ON)
+        self.active_media_color = toggles.media_color;
+        if toggles.media_color {
+            if self.media_watcher.is_none() {
                 let stop = Arc::new(AtomicBool::new(false));
                 let stop_clone = Arc::clone(&stop);
-                let dev_clone = Arc::clone(&device);
                 let cfg_clone = Arc::clone(&config);
+                let shared_clone = Arc::clone(&self.shared_media);
                 let app_clone = app.clone();
                 let handle = thread::spawn(move || {
-                    music_rhythm::run_loop(stop_clone, dev_clone, cfg_clone, app_clone);
+                    media_color::run_watcher_loop(stop_clone, cfg_clone, shared_clone, app_clone);
                 });
-                self.music_rhythm = Some(RunningWorker {
+                self.media_watcher = Some(RunningWorker {
                     stop,
                     handle: Some(handle),
                 });
             }
         } else {
-            self.stop_music_rhythm();
+            self.stop_media_watcher();
         }
 
-        if toggles.ambilight && !toggles.music_rhythm {
-            if self.ambilight.is_none() {
+        // Unified Dynamic Lighting Engine: supports Music Rhythm, Screen Ambilight, and Media Cover Color simultaneously!
+        self.active_rhythm = toggles.music_rhythm;
+        self.active_ambilight = toggles.ambilight;
+        let need_lighting_engine =
+            toggles.music_rhythm || toggles.ambilight || toggles.media_color;
+        if need_lighting_engine {
+            if self.lighting_engine.is_none() {
                 let stop = Arc::new(AtomicBool::new(false));
                 let stop_clone = Arc::clone(&stop);
                 let dev_clone = Arc::clone(&device);
                 let cfg_clone = Arc::clone(&config);
+                let shared_clone = Arc::clone(&self.shared_media);
                 let app_clone = app.clone();
                 let handle = thread::spawn(move || {
-                    ambilight::run_loop(stop_clone, dev_clone, cfg_clone, app_clone);
+                    lighting_engine::run_loop(
+                        stop_clone,
+                        dev_clone,
+                        cfg_clone,
+                        shared_clone,
+                        app_clone,
+                    );
                 });
-                self.ambilight = Some(RunningWorker {
+                self.lighting_engine = Some(RunningWorker {
                     stop,
                     handle: Some(handle),
                 });
             }
-        } else {
-            self.stop_ambilight();
+        } else if let Some(mut w) = self.lighting_engine.take() {
+            w.stop_and_join();
         }
 
         if toggles.dynamic_loudness && toggles.pc_dsp_enabled {

@@ -2,7 +2,9 @@ pub mod config;
 pub mod dsp;
 pub mod protocol;
 pub mod services;
+pub mod win32_native;
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -13,16 +15,34 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::config::{
     app_data_dir, load_config, save_config, AmbilightConfig, AppConfig, AutoProfileRule,
-    FeatureToggles, LoudnessConfig, MusicRhythmConfig, SavedEqPreset,
+    FeatureToggles, LoudnessConfig, MediaColorConfig, MusicRhythmConfig, SavedEqPreset,
 };
 use crate::dsp::equalizer_apo::{
-    apply_apo_config, hook_apo_config, inspect_apo_status, render_apo_config, ApoStatus, DspConfig,
-    APO_DOWNLOAD_URL,
+    apply_apo_config, hook_apo_config, inspect_apo_status, render_apo_config,
+    run_elevated_hook_helper, ApoStatus, DspConfig, APO_DOWNLOAD_URL,
 };
 use crate::protocol::device::{DeviceManager, DeviceSnapshot, EqBand};
 use crate::protocol::profile::{AcousticProfile, DeviceProfile, ProfileRegistry};
 use crate::protocol::transport::DiscoveredDevice;
+use crate::services::media_color::{list_active_sessions, MediaSessionInfo};
 use crate::services::{ServiceManager, ServiceRuntimeStatus};
+
+/// Handles internal elevated CLI helper modes (zero PowerShell!) before starting Tauri/WebView2.
+pub fn try_handle_cli_helper() -> Option<i32> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--elevated-hook-apo" {
+            if let Some(dir) = args.next() {
+                return Some(match run_elevated_hook_helper(Path::new(&dir)) {
+                    Ok(()) => 0,
+                    Err(_) => 1,
+                });
+            }
+            return Some(1);
+        }
+    }
+    None
+}
 
 pub struct AppState {
     pub device: Arc<Mutex<DeviceManager>>,
@@ -126,8 +146,7 @@ fn connect_device(
 
 #[tauri::command]
 fn disconnect_device(state: State<AppState>) {
-    state.services.lock().unwrap().stop_music_rhythm();
-    state.services.lock().unwrap().stop_ambilight();
+    state.services.lock().unwrap().stop_lighting();
     state.device.lock().unwrap().disconnect();
 }
 
@@ -138,13 +157,17 @@ fn get_device_snapshot(state: State<AppState>) -> Option<DeviceSnapshot> {
 
 #[tauri::command]
 fn refresh_device(state: State<AppState>) -> Result<DeviceSnapshot, String> {
-    state.device.lock().unwrap().refresh_state()
+    let mut dev = state.device.lock().unwrap();
+    dev.refresh_state().or_else(|_| dev.connect(None))
 }
 
-/// Scoped USB soft-reset ONLY for the target Edifier VID/PID composite device (never affects other USB devices).
-/// Equivalent to physically unplugging and replugging the R20 USB cable when its MCU HID endpoint stalls.
+/// Pure-Win32 USB soft-reset ONLY for the target Edifier VID/PID composite device (zero PowerShell!).
+/// Uses `cfgmgr32.dll` to find the single parent USB node and `ShellExecuteExW("runas", "pnputil.exe", ...)` to restart it.
 #[tauri::command]
-fn soft_reset_usb_device(state: State<AppState>) -> Result<DeviceSnapshot, String> {
+fn soft_reset_usb_device(
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<DeviceSnapshot, String> {
     let (vid, pid) = {
         let dev = state.device.lock().unwrap();
         let profile = dev
@@ -158,40 +181,35 @@ fn soft_reset_usb_device(state: State<AppState>) -> Result<DeviceSnapshot, Strin
 
     // Release our own HID handle cleanly before restarting the USB device.
     {
-        state.services.lock().unwrap().stop_music_rhythm();
-        state.services.lock().unwrap().stop_ambilight();
+        state.services.lock().unwrap().stop_lighting();
         state.device.lock().unwrap().disconnect();
     }
 
     #[cfg(target_os = "windows")]
     {
-        use std::process::Command;
-        let pattern = format!("USB\\VID_{vid:04X}&PID_{pid:04X}*");
-        let ps_cmd = format!(
-            "$ids = (Get-PnpDevice | Where-Object {{ $_.InstanceId -like '{pattern}' }}).InstanceId; \
-             if (-not $ids) {{ throw 'NOT_FOUND' }}; \
-             foreach ($id in $ids) {{ pnputil /restart-device \"$id\" | Out-Null }}"
-        );
-        let status = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -Command \"{}\"'",
-                    ps_cmd.replace('"', "\\\"")
-                ),
-            ])
-            .status()
-            .map_err(|e| format!("拉起 USB 软复位授权失败: {e}"))?;
-
-        if !status.success() {
-            return Err("USB 软复位已取消或未获管理员授权。".to_string());
-        }
+        crate::win32_native::restart_usb_device(vid, pid)?;
     }
 
-    // Wait briefly for Windows to finish re-enumerating the restarted R20 USB interface.
+    // Wait for Windows PnP to finish re-enumerating the restarted R20 USB interface (retry up to 3x).
     std::thread::sleep(std::time::Duration::from_millis(1600));
-    state.device.lock().unwrap().connect(None)
+    let mut last_err = String::new();
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(650));
+        }
+        match state.device.lock().unwrap().connect(None) {
+            Ok(snap) => {
+                state.services.lock().unwrap().sync_with_config(
+                    &app,
+                    Arc::clone(&state.device),
+                    Arc::clone(&state.config),
+                );
+                return Ok(snap);
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
 }
 
 #[tauri::command]
@@ -242,9 +260,10 @@ fn set_lighting(
     // Manual hardware lighting overrides real-time RGB streamers cleanly.
     {
         let mut cfg = state.config.lock().unwrap();
-        if cfg.toggles.music_rhythm || cfg.toggles.ambilight {
+        if cfg.toggles.music_rhythm || cfg.toggles.ambilight || cfg.toggles.media_color {
             cfg.toggles.music_rhythm = false;
             cfg.toggles.ambilight = false;
+            cfg.toggles.media_color = false;
             let _ = save_config(&cfg);
         }
     }
@@ -291,15 +310,10 @@ fn get_service_status(state: State<AppState>) -> ServiceRuntimeStatus {
 fn update_feature_toggles(
     app: AppHandle,
     state: State<AppState>,
-    mut toggles: FeatureToggles,
+    toggles: FeatureToggles,
 ) -> Result<(FeatureToggles, ServiceRuntimeStatus), String> {
-    // Keep Music Rhythm and Ambilight mutually exclusive.
+    // Music Rhythm, Screen Ambilight, and Media Cover Color can all be freely combined!
     let prev = state.config.lock().unwrap().toggles.clone();
-    if toggles.music_rhythm && !prev.music_rhythm {
-        toggles.ambilight = false;
-    } else if toggles.ambilight && !prev.ambilight {
-        toggles.music_rhythm = false;
-    }
 
     // Apply OS autostart only when explicitly changed.
     if toggles.autostart != prev.autostart {
@@ -390,6 +404,21 @@ fn update_ambilight_config(
     let mut cfg = state.config.lock().unwrap();
     cfg.ambilight = ambilight;
     save_config(&cfg)
+}
+
+#[tauri::command]
+fn update_media_color_config(
+    state: State<AppState>,
+    media_color: MediaColorConfig,
+) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.media_color = media_color;
+    save_config(&cfg)
+}
+
+#[tauri::command]
+fn list_media_sessions() -> Vec<MediaSessionInfo> {
+    list_active_sessions()
 }
 
 #[tauri::command]
@@ -579,6 +608,8 @@ pub fn run() {
             save_eq_presets,
             update_music_rhythm_config,
             update_ambilight_config,
+            update_media_color_config,
+            list_media_sessions,
             update_loudness_config,
             save_auto_rules,
             get_apo_status,

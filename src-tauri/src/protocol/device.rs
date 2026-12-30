@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 
 use crate::protocol::codec::EdifierPacket;
 use crate::protocol::profile::{DeviceProfile, EqCapability, LightingCapability, ProfileRegistry, TransportConfig};
@@ -54,6 +55,8 @@ pub struct DeviceManager {
     active_path: Option<String>,
     transport: Option<Box<dyn Transport>>,
     last_snapshot: Option<DeviceSnapshot>,
+    realtime_err_streak: u32,
+    last_realtime_reconnect: Instant,
 }
 
 impl DeviceManager {
@@ -64,6 +67,8 @@ impl DeviceManager {
             active_path: None,
             transport: None,
             last_snapshot: None,
+            realtime_err_streak: 0,
+            last_realtime_reconnect: Instant::now() - Duration::from_secs(10),
         }
     }
 
@@ -117,6 +122,7 @@ impl DeviceManager {
         self.active_profile = Some(profile);
         self.active_path = Some(dev.path);
         self.transport = Some(transport);
+        self.realtime_err_streak = 0;
 
         self.refresh_state()
     }
@@ -167,6 +173,7 @@ impl DeviceManager {
         self.active_profile = Some(profile);
         self.active_path = Some(dev.path);
         self.transport = Some(Box::new(t));
+        self.realtime_err_streak = 0;
         Ok(())
     }
 
@@ -194,54 +201,69 @@ impl DeviceManager {
         Ok((profile, transport))
     }
 
+    fn probe_alive(&mut self, profile: &DeviceProfile) -> Result<(String, String, String, bool), String> {
+        let transport = self
+            .transport
+            .as_mut()
+            .ok_or_else(|| "传输通道未打开".to_string())?;
+
+        let transport_name = transport.transport_name().to_string();
+        let mut core_ack_count: usize = 0;
+
+        // Standard Edifier read-only queries (0xC9 name, 0xC6 fw)
+        let device_name = match transport.send_and_recv(0xC9, &[], 300) {
+            Ok(p) => {
+                core_ack_count += 1;
+                let s = String::from_utf8_lossy(&p.payload).trim().to_string();
+                if s.is_empty() {
+                    profile.name.clone()
+                } else {
+                    s
+                }
+            }
+            Err(_) => profile.name.clone(),
+        };
+
+        let firmware_version = match transport.send_and_recv(0xC6, &[], 300) {
+            Ok(p) if p.payload.len() >= 3 => {
+                core_ack_count += 1;
+                format!("v{}.{}.{}", p.payload[0], p.payload[1], p.payload[2])
+            }
+            _ => "unknown".to_string(),
+        };
+
+        let alive = if core_ack_count > 0 {
+            true
+        } else if profile.capabilities.volume.supported {
+            transport
+                .send_and_recv(profile.capabilities.volume.query_cmd, &[], 300)
+                .is_ok()
+        } else {
+            false
+        };
+
+        Ok((transport_name, device_name, firmware_version, alive))
+    }
+
     pub fn refresh_state(&mut self) -> Result<DeviceSnapshot, String> {
+        if self.active_profile.is_none() || self.transport.is_none() {
+            let _ = self.reconnect_transport();
+        }
         let profile = self
             .active_profile
             .clone()
             .ok_or_else(|| "尚未连接设备".to_string())?;
-        let (transport_name, device_name, firmware_version, alive) = {
-            let transport = self
-                .transport
-                .as_mut()
-                .ok_or_else(|| "传输通道未打开".to_string())?;
 
-            let transport_name = transport.transport_name().to_string();
-            let mut core_ack_count: usize = 0;
-
-            // Standard Edifier read-only queries (0xC9 name, 0xC6 fw)
-            let device_name = match transport.send_and_recv(0xC9, &[], 300) {
-                Ok(p) => {
-                    core_ack_count += 1;
-                    let s = String::from_utf8_lossy(&p.payload).trim().to_string();
-                    if s.is_empty() {
-                        profile.name.clone()
-                    } else {
-                        s
-                    }
+        let mut probe = self.probe_alive(&profile)?;
+        if !probe.3 {
+            // Auto-heal stale handle after speaker power-off/on or USB sleep before failing.
+            if self.reconnect_transport().is_ok() {
+                if let Ok(retried) = self.probe_alive(&profile) {
+                    probe = retried;
                 }
-                Err(_) => profile.name.clone(),
-            };
-
-            let firmware_version = match transport.send_and_recv(0xC6, &[], 300) {
-                Ok(p) if p.payload.len() >= 3 => {
-                    core_ack_count += 1;
-                    format!("v{}.{}.{}", p.payload[0], p.payload[1], p.payload[2])
-                }
-                _ => "unknown".to_string(),
-            };
-
-            let alive = if core_ack_count > 0 {
-                true
-            } else if profile.capabilities.volume.supported {
-                transport
-                    .send_and_recv(profile.capabilities.volume.query_cmd, &[], 300)
-                    .is_ok()
-            } else {
-                false
-            };
-
-            (transport_name, device_name, firmware_version, alive)
-        };
+            }
+        }
+        let (transport_name, device_name, firmware_version, alive) = probe;
 
         // Fail honestly instead of faking a connected state if the R20 HID endpoint is stalled!
         if !alive {
@@ -561,17 +583,66 @@ impl DeviceManager {
         Ok(())
     }
 
-    /// Ultra-low-latency RGB push (~2.2 ms RTT on R20) for real-time Music Rhythm & Ambilight.
-    pub fn push_realtime_rgb(&mut self, r: u8, g: u8, b: u8, brightness: u8) -> Result<(), String> {
-        let (profile, transport) = self.ensure_transport()?;
-        let cap = &profile.capabilities.lighting;
-        if !cap.supported || cap.realtime_rgb_mode == 0 {
-            return Err("当前设备不支持实时 RGB 推色".to_string());
+    /// Ultra-low-latency RGB push (~2.2 ms RTT on R20) with throttled auto-reconnect self-healing
+    /// so speaker power-off/on or standby recovers dynamic lighting automatically within ~2 seconds.
+    /// Returns `Ok(true)` when a stale/disconnected handle was just automatically healed.
+    pub fn push_realtime_rgb(&mut self, r: u8, g: u8, b: u8, brightness: u8) -> Result<bool, String> {
+        let mut healed = false;
+
+        if !self.is_connected() {
+            if self.last_realtime_reconnect.elapsed() < Duration::from_secs(2) {
+                return Err("等待音箱重新上线...".to_string());
+            }
+            self.last_realtime_reconnect = Instant::now();
+            self.reconnect_transport()?;
+            healed = true;
         }
-        let bright = brightness.min(cap.max_brightness);
-        let payload = [cap.profile_id, cap.realtime_rgb_mode, r, g, b, bright, 0xFF];
-        let cmd = cap.set_cmd;
-        transport.send_only(cmd, &payload)
+
+        let (cmd, payload) = {
+            let (profile, _) = self.ensure_transport()?;
+            let cap = &profile.capabilities.lighting;
+            if !cap.supported || cap.realtime_rgb_mode == 0 {
+                return Err("当前设备不支持实时 RGB 推色".to_string());
+            }
+            let bright = brightness.min(cap.max_brightness);
+            (
+                cap.set_cmd,
+                [cap.profile_id, cap.realtime_rgb_mode, r, g, b, bright, 0xFF],
+            )
+        };
+
+        let first = {
+            let (_, transport) = self.ensure_transport()?;
+            transport.send_only(cmd, &payload)
+        };
+
+        match first {
+            Ok(()) => {
+                self.realtime_err_streak = 0;
+                Ok(healed)
+            }
+            Err(e) => {
+                self.realtime_err_streak += 1;
+                if self.realtime_err_streak >= 2
+                    && self.last_realtime_reconnect.elapsed() >= Duration::from_secs(2)
+                {
+                    self.last_realtime_reconnect = Instant::now();
+                    if self.reconnect_transport().is_ok() {
+                        let retry = {
+                            let (_, transport) = self.ensure_transport()?;
+                            transport.send_only(cmd, &payload)
+                        };
+                        if retry.is_ok() {
+                            self.realtime_err_streak = 0;
+                            return Ok(true);
+                        }
+                    }
+                    // Drop the dead handle cleanly so future 2s probes use scan_usb_hid() instead of poking a stale handle.
+                    self.transport = None;
+                }
+                Err(e)
+            }
+        }
     }
 
     pub fn set_channel_swap(&mut self, option_id: u8) -> Result<(), String> {

@@ -18,6 +18,7 @@ pub struct FeatureToggles {
     pub dynamic_loudness: bool,
     pub music_rhythm: bool,
     pub ambilight: bool,
+    pub media_color: bool,
     pub auto_profile: bool,
     pub minimize_to_tray: bool,
     pub autostart: bool,
@@ -77,6 +78,26 @@ impl Default for AmbilightConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct MediaColorConfig {
+    /// Empty string = auto-follow any playing audio app;
+    /// otherwise matches Windows SMTC SourceAppUserModelId (e.g. "MyGo Music.exe").
+    pub target_app: String,
+    pub saturation_boost: f32,
+    pub brightness: u8,
+}
+
+impl Default for MediaColorConfig {
+    fn default() -> Self {
+        Self {
+            target_app: String::new(),
+            saturation_boost: 1.35,
+            brightness: 90,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LoudnessConfig {
     pub strength: f32,        // 0.0 .. 1.0
     pub reference_volume: f32, // 0.3 .. 1.0 (e.g. 0.70 = 70%)
@@ -111,6 +132,7 @@ pub struct AppConfig {
     pub dsp: DspConfig,
     pub music_rhythm: MusicRhythmConfig,
     pub ambilight: AmbilightConfig,
+    pub media_color: MediaColorConfig,
     pub loudness: LoudnessConfig,
     pub auto_rules: Vec<AutoProfileRule>,
     pub custom_swatches: Vec<[u8; 3]>,
@@ -124,6 +146,7 @@ impl Default for AppConfig {
             dsp: DspConfig::default(),
             music_rhythm: MusicRhythmConfig::default(),
             ambilight: AmbilightConfig::default(),
+            media_color: MediaColorConfig::default(),
             loudness: LoudnessConfig::default(),
             auto_rules: vec![
                 AutoProfileRule {

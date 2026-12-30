@@ -144,6 +144,7 @@ export interface FeatureToggles {
   dynamic_loudness: boolean;
   music_rhythm: boolean;
   ambilight: boolean;
+  media_color: boolean;
   auto_profile: boolean;
   minimize_to_tray: boolean;
   autostart: boolean;
@@ -154,6 +155,7 @@ export interface ServiceRuntimeStatus {
   connection_guard_running: boolean;
   music_rhythm_running: boolean;
   ambilight_running: boolean;
+  media_color_running: boolean;
   dynamic_loudness_running: boolean;
   auto_profile_running: boolean;
 }
@@ -214,6 +216,21 @@ export interface AmbilightConfig {
   fps: number;
 }
 
+export interface MediaColorConfig {
+  target_app: string;
+  saturation_boost: number;
+  brightness: number;
+}
+
+export interface MediaSessionInfo {
+  app_id: string;
+  display_name: string;
+  status: string;
+  title: string;
+  artist: string;
+  has_thumbnail: boolean;
+}
+
 export interface LoudnessConfig {
   strength: number;
   reference_volume: number;
@@ -236,6 +253,7 @@ export interface AppConfig {
   dsp: DspConfig;
   music_rhythm: MusicRhythmConfig;
   ambilight: AmbilightConfig;
+  media_color: MediaColorConfig;
   loudness: LoudnessConfig;
   auto_rules: AutoProfileRule[];
   custom_swatches: [number, number, number][];
@@ -255,10 +273,23 @@ export interface RhythmTelemetry {
   energy: number;
   bands: number[];
   status?: string;
+  color_source?: string;
 }
 
 export interface AmbilightTelemetry {
   rgb: [number, number, number];
+  active?: boolean;
+}
+
+export interface MediaColorTelemetry {
+  primary_rgb: [number, number, number];
+  accent_rgb: [number, number, number];
+  has_color: boolean;
+  playing: boolean;
+  app_id: string;
+  title: string;
+  artist: string;
+  status: string;
 }
 
 export interface LoudnessTelemetry {

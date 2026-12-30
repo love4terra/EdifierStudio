@@ -21,6 +21,9 @@ import type {
   FeatureToggles,
   LoudnessConfig,
   LoudnessTelemetry,
+  MediaColorConfig,
+  MediaColorTelemetry,
+  MediaSessionInfo,
   MusicRhythmConfig,
   NavTab,
   RhythmTelemetry,
@@ -32,6 +35,7 @@ const EMPTY_RUNTIME: ServiceRuntimeStatus = {
   connection_guard_running: false,
   music_rhythm_running: false,
   ambilight_running: false,
+  media_color_running: false,
   dynamic_loudness_running: false,
   auto_profile_running: false,
 };
@@ -51,6 +55,8 @@ export default function App() {
 
   const [rhythmTelemetry, setRhythmTelemetry] = useState<RhythmTelemetry | null>(null);
   const [ambilightTelemetry, setAmbilightTelemetry] = useState<AmbilightTelemetry | null>(null);
+  const [mediaColorTelemetry, setMediaColorTelemetry] = useState<MediaColorTelemetry | null>(null);
+  const [mediaSessions, setMediaSessions] = useState<MediaSessionInfo[]>([]);
   const [loudnessTelemetry, setLoudnessTelemetry] = useState<LoudnessTelemetry | null>(null);
   const [autoEvent, setAutoEvent] = useState<AutoProfileEvent | null>(null);
 
@@ -86,6 +92,15 @@ export default function App() {
     try {
       const st = await api.getApoStatus();
       setApoStatus(st);
+    } catch {
+      // ignore outside Tauri
+    }
+  }, []);
+
+  const refreshMediaSessions = useCallback(async () => {
+    try {
+      const list = await api.listMediaSessions();
+      setMediaSessions(list);
     } catch {
       // ignore outside Tauri
     }
@@ -140,8 +155,17 @@ export default function App() {
         );
         unlisteners.push(await api.onRhythmTelemetry((t) => mounted && setRhythmTelemetry(t)));
         unlisteners.push(await api.onAmbilightTelemetry((t) => mounted && setAmbilightTelemetry(t)));
+        unlisteners.push(
+          await api.onMediaColorTelemetry((t) => mounted && setMediaColorTelemetry(t))
+        );
         unlisteners.push(await api.onLoudnessTelemetry((t) => mounted && setLoudnessTelemetry(t)));
         unlisteners.push(await api.onAutoProfileSwitched((e) => mounted && setAutoEvent(e)));
+        try {
+          const sessions = await api.listMediaSessions();
+          if (mounted) setMediaSessions(sessions);
+        } catch {
+          // ignore
+        }
       } catch (err) {
         console.error("Bootstrap error:", err);
       }
@@ -309,10 +333,18 @@ export default function App() {
     brightness: number,
     speed: number
   ) => {
-    if (config && (config.toggles.music_rhythm || config.toggles.ambilight)) {
+    if (
+      config &&
+      (config.toggles.music_rhythm || config.toggles.ambilight || config.toggles.media_color)
+    ) {
       setConfig({
         ...config,
-        toggles: { ...config.toggles, music_rhythm: false, ambilight: false },
+        toggles: {
+          ...config.toggles,
+          music_rhythm: false,
+          ambilight: false,
+          media_color: false,
+        },
       });
     }
     setSnapshot((prev) =>
@@ -381,6 +413,12 @@ export default function App() {
     await api.updateAmbilightConfig(next);
   };
 
+  const handleUpdateMediaColor = async (next: MediaColorConfig) => {
+    if (!config) return;
+    setConfig({ ...config, media_color: next });
+    await api.updateMediaColorConfig(next);
+  };
+
   const handleUpdateLoudness = async (next: LoudnessConfig) => {
     if (!config) return;
     setConfig({ ...config, loudness: next });
@@ -419,6 +457,7 @@ export default function App() {
     dynamic_loudness: false,
     music_rhythm: false,
     ambilight: false,
+    media_color: false,
     auto_profile: false,
     minimize_to_tray: false,
     autostart: false,
@@ -513,13 +552,24 @@ export default function App() {
               runtime={runtime}
               rhythmConfig={config.music_rhythm}
               ambilightConfig={config.ambilight}
+              mediaColorConfig={
+                config.media_color ?? {
+                  target_app: "",
+                  saturation_boost: 1.35,
+                  brightness: 90,
+                }
+              }
               swatches={config.custom_swatches}
               rhythmTelemetry={rhythmTelemetry}
               ambilightTelemetry={ambilightTelemetry}
+              mediaColorTelemetry={mediaColorTelemetry}
+              mediaSessions={mediaSessions}
               onSetLighting={handleSetLighting}
               onToggleFeature={handleToggleFeature}
               onUpdateRhythmConfig={handleUpdateRhythm}
               onUpdateAmbilightConfig={handleUpdateAmbilight}
+              onUpdateMediaColorConfig={handleUpdateMediaColor}
+              onRefreshMediaSessions={refreshMediaSessions}
             />
           )}
 

@@ -1,15 +1,18 @@
 import React, { useMemo, useState } from "react";
-import { Monitor, Music } from "lucide-react";
+import { Disc3, Monitor, Music, RefreshCw } from "lucide-react";
 import type {
   AmbilightConfig,
   AmbilightTelemetry,
   DeviceSnapshot,
   FeatureToggles,
+  MediaColorConfig,
+  MediaColorTelemetry,
+  MediaSessionInfo,
   MusicRhythmConfig,
   RhythmTelemetry,
   ServiceRuntimeStatus,
 } from "../types/edifier";
-import { SectionTitle, WinToggle } from "./WinUI";
+import { SectionTitle, WinInfoBar, WinToggle } from "./WinUI";
 
 interface LightingPanelProps {
   snapshot: DeviceSnapshot | null;
@@ -17,9 +20,12 @@ interface LightingPanelProps {
   runtime: ServiceRuntimeStatus;
   rhythmConfig: MusicRhythmConfig;
   ambilightConfig: AmbilightConfig;
+  mediaColorConfig: MediaColorConfig;
   swatches: [number, number, number][];
   rhythmTelemetry: RhythmTelemetry | null;
   ambilightTelemetry: AmbilightTelemetry | null;
+  mediaColorTelemetry: MediaColorTelemetry | null;
+  mediaSessions: MediaSessionInfo[];
   onSetLighting: (
     mode: number,
     r: number,
@@ -31,6 +37,8 @@ interface LightingPanelProps {
   onToggleFeature: (patch: Partial<FeatureToggles>) => void;
   onUpdateRhythmConfig: (cfg: MusicRhythmConfig) => void;
   onUpdateAmbilightConfig: (cfg: AmbilightConfig) => void;
+  onUpdateMediaColorConfig: (cfg: MediaColorConfig) => void;
+  onRefreshMediaSessions: () => void;
 }
 
 function rgbToHex([r, g, b]: [number, number, number]): string {
@@ -66,13 +74,18 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
   runtime,
   rhythmConfig,
   ambilightConfig,
+  mediaColorConfig,
   swatches,
   rhythmTelemetry,
   ambilightTelemetry,
+  mediaColorTelemetry,
+  mediaSessions,
   onSetLighting,
   onToggleFeature,
   onUpdateRhythmConfig,
   onUpdateAmbilightConfig,
+  onUpdateMediaColorConfig,
+  onRefreshMediaSessions,
 }) => {
   const cap = snapshot?.profile.capabilities.lighting;
   const activeModeId = snapshot?.lighting.active_mode ?? 1;
@@ -104,6 +117,7 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
   const [speed, setSpeed] = useState<number>(
     activeModeState.speed >= 1 && activeModeState.speed <= 10 ? activeModeState.speed : 8
   );
+  const [customAppMode, setCustomAppMode] = useState(false);
 
   const applyMode = (
     modeId: number,
@@ -112,7 +126,7 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
     overrideSpeed?: number
   ) => {
     const meta = cap?.modes.find((m) => m.id === modeId);
-    const saved = snapshot?.lighting.modes.find((m) => m.mode_id === modeId);
+    const saved = snapshot?.lighting.modes.find((s) => s.mode_id === modeId);
     const rgb =
       overrideRgb ??
       (meta?.supports_color ? selectedRgb : meta?.default_rgb ?? saved?.rgb ?? [1, 0, 0]);
@@ -121,32 +135,51 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
     onSetLighting(modeId, rgb[0], rgb[1], rgb[2], bright, spd);
   };
 
+  const anyDynamicActive =
+    toggles.music_rhythm || toggles.ambilight || toggles.media_color;
+
   const liveRgb: [number, number, number] =
     runtime.music_rhythm_running && rhythmTelemetry
       ? rhythmTelemetry.rgb
-      : runtime.ambilight_running && ambilightTelemetry
+      : runtime.media_color_running && mediaColorTelemetry?.has_color
+      ? mediaColorTelemetry.primary_rgb
+      : runtime.ambilight_running && ambilightTelemetry?.active !== false && ambilightTelemetry
       ? ambilightTelemetry.rgb
       : selectedRgb;
   const liveHex = rgbToHex(liveRgb);
+
+  const activeDynamicParts: string[] = [];
+  if (toggles.music_rhythm) activeDynamicParts.push("音乐律动");
+  if (toggles.media_color) activeDynamicParts.push("歌曲封面取色");
+  if (toggles.ambilight) activeDynamicParts.push("屏幕光同步");
+
+  const hasColorPicker = toggles.media_color || toggles.ambilight;
+
+  // Build dropdown value for target media app
+  const knownAppIds = useMemo(
+    () => new Set(mediaSessions.map((s) => s.app_id)),
+    [mediaSessions]
+  );
+  const isCustomTarget =
+    customAppMode ||
+    (mediaColorConfig.target_app.trim() !== "" &&
+      !knownAppIds.has(mediaColorConfig.target_app));
 
   return (
     <div className="space-y-4">
       <div className="pb-1">
         <h2 className="text-[24px] font-semibold text-white tracking-tight">氛围灯</h2>
         <p className="text-[12px] text-white/55 mt-0.5">
-          切换音箱内置灯光效果，或按需开启电脑音乐律动与屏幕光同步。
+          切换音箱内置灯光，或自由组合音乐律动、歌曲封面取色与屏幕光同步。
         </p>
       </div>
 
       {/* Built-in Hardware Modes */}
-      <SectionTitle>灯光模式</SectionTitle>
+      <SectionTitle>内置灯光模式</SectionTitle>
       <div className="win-card p-4 space-y-4">
         <div className="flex flex-wrap gap-2">
           {(cap?.modes ?? []).map((m) => {
-            const selected =
-              !runtime.music_rhythm_running &&
-              !runtime.ambilight_running &&
-              activeModeId === m.id;
+            const selected = !anyDynamicActive && activeModeId === m.id;
             return (
               <button
                 key={m.id}
@@ -255,18 +288,31 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
         </div>
       </div>
 
-      {/* Dynamic PC Sync Modes (SettingsExpander style) */}
-      <SectionTitle>电脑动态灯光（需保持软件运行）</SectionTitle>
+      {/* Dynamic PC Sync Modes (Combinable SettingsExpanders) */}
+      <SectionTitle>电脑动态灯光（需保持软件运行，可叠加开启）</SectionTitle>
+
+      {activeDynamicParts.length >= 2 && (
+        <WinInfoBar
+          severity="info"
+          title={`已叠加：${activeDynamicParts.join(" + ")}`}
+          message={
+            toggles.music_rhythm
+              ? "取色决定灯光色彩，音乐律动驱动明暗节拍；未取到颜色时自动恢复为律动默认配色。"
+              : "播放歌曲时优先同步专辑封面主题色，暂停后自动过渡回屏幕光同步。"
+          }
+        />
+      )}
+
       <div className="space-y-1.5">
-        {/* Music Rhythm */}
+        {/* 1. Music Rhythm */}
         <div className="win-card overflow-hidden">
           <div className="px-4 py-3.5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <Music className="w-4 h-4 text-white/80" />
+              <Music className="w-4 h-4 text-white/80 shrink-0" />
               <div>
                 <div className="text-[14px] text-white">音乐律动</div>
                 <div className="text-[12px] text-white/55">
-                  灯光随电脑播放的音乐和声音节奏实时变化
+                  灯光随电脑声音节奏明暗跳动，可与歌曲封面取色或屏幕取色同时开启
                 </div>
               </div>
             </div>
@@ -286,17 +332,21 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
                     className="flex-1 rounded-t-[2px] transition-all duration-75"
                     style={{
                       height: `${Math.max(5, Math.round(val * 100))}%`,
-                      backgroundColor: runtime.music_rhythm_running ? liveHex : "rgba(255,255,255,0.15)",
+                      backgroundColor: runtime.music_rhythm_running
+                        ? liveHex
+                        : "rgba(255,255,255,0.15)",
                     }}
                   />
                 ))}
               </div>
-              <div className="text-[12px] text-white/50 truncate">
+              <div className="text-[12px] text-white/55 truncate">
                 {rhythmTelemetry?.status ?? "正在连接系统音频..."}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
                 <div className="flex items-center gap-2">
-                  <span className="text-[12px] text-white/70 shrink-0">配色</span>
+                  <span className="text-[12px] text-white/70 shrink-0">
+                    {hasColorPicker ? "默认回退配色" : "配色"}
+                  </span>
                   <select
                     value={rhythmConfig.palette}
                     onChange={(e) =>
@@ -352,15 +402,173 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
           )}
         </div>
 
-        {/* Screen Ambilight */}
+        {/* 2. Media Cover Color */}
         <div className="win-card overflow-hidden">
           <div className="px-4 py-3.5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <Monitor className="w-4 h-4 text-white/80" />
+              <Disc3 className="w-4 h-4 text-white/80 shrink-0" />
+              <div>
+                <div className="text-[14px] text-white">歌曲封面取色</div>
+                <div className="text-[12px] text-white/55">
+                  自动提取指定音频软件当前歌曲的封面主题色，切歌时平滑变色
+                </div>
+              </div>
+            </div>
+            <WinToggle
+              checked={toggles.media_color}
+              onChange={(v) => {
+                if (v) onRefreshMediaSessions();
+                onToggleFeature({ media_color: v });
+              }}
+              ariaLabel="歌曲封面取色"
+            />
+          </div>
+
+          {toggles.media_color && (
+            <div className="px-4 pb-4 pt-3 border-t border-white/[0.06] bg-black/15 space-y-3.5">
+              {/* Live Now-Playing & Extracted Theme Swatches */}
+              <div className="rounded-[6px] bg-[#1c1c1c] border border-white/[0.06] px-3 py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[13px] text-white/90 truncate">
+                    {mediaColorTelemetry?.title
+                      ? `${mediaColorTelemetry.title}${
+                          mediaColorTelemetry.artist ? ` - ${mediaColorTelemetry.artist}` : ""
+                        }`
+                      : mediaColorTelemetry?.status ?? "正在读取播放信息..."}
+                  </div>
+                  <div className="text-[11px] text-white/50 truncate mt-0.5">
+                    {mediaColorTelemetry?.status ?? "支持 MyGo Music、网易云、QQ 音乐、Spotify、浏览器等"}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className="w-6 h-6 rounded-[4px] border border-white/20"
+                    style={{
+                      backgroundColor: mediaColorTelemetry?.has_color
+                        ? rgbToHex(mediaColorTelemetry.primary_rgb)
+                        : "#2a2a2a",
+                    }}
+                    title="主色"
+                  />
+                  <span
+                    className="w-6 h-6 rounded-[4px] border border-white/20"
+                    style={{
+                      backgroundColor: mediaColorTelemetry?.has_color
+                        ? rgbToHex(mediaColorTelemetry.accent_rgb)
+                        : "#2a2a2a",
+                    }}
+                    title="点缀色"
+                  />
+                </div>
+              </div>
+
+              {/* Target Audio App Picker */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[12px] text-white/70 shrink-0">指定软件</span>
+                <select
+                  value={isCustomTarget ? "__custom__" : mediaColorConfig.target_app}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === "__custom__") {
+                      setCustomAppMode(true);
+                    } else {
+                      setCustomAppMode(false);
+                      onUpdateMediaColorConfig({ ...mediaColorConfig, target_app: val });
+                    }
+                  }}
+                  className="win-input flex-1 min-w-[180px] px-2.5 py-1.5"
+                >
+                  <option value="">自动跟随正在播放</option>
+                  {mediaSessions.map((s) => (
+                    <option key={s.app_id} value={s.app_id}>
+                      {s.display_name} ({s.app_id})
+                      {s.status === "playing" ? " · 播放中" : ""}
+                    </option>
+                  ))}
+                  <option value="__custom__">手动输入软件名...</option>
+                </select>
+                <button
+                  onClick={onRefreshMediaSessions}
+                  className="win-button px-2.5 py-1.5 flex items-center gap-1.5 text-[12px]"
+                  title="刷新当前打开的音乐软件列表"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  刷新软件
+                </button>
+              </div>
+
+              {isCustomTarget && (
+                <input
+                  type="text"
+                  value={mediaColorConfig.target_app}
+                  onChange={(e) =>
+                    onUpdateMediaColorConfig({
+                      ...mediaColorConfig,
+                      target_app: e.target.value,
+                    })
+                  }
+                  placeholder="输入软件进程名或关键词（如 MyGo Music.exe、cloudmusic）"
+                  className="win-input w-full px-2.5 py-1.5 font-mono text-[12px]"
+                />
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <div className="flex justify-between text-[12px] text-white/70 mb-1">
+                    <span>色彩饱和度</span>
+                    <span className="tabular-nums">
+                      {mediaColorConfig.saturation_boost.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.9}
+                    max={2.0}
+                    step={0.05}
+                    value={mediaColorConfig.saturation_boost}
+                    onChange={(e) =>
+                      onUpdateMediaColorConfig({
+                        ...mediaColorConfig,
+                        saturation_boost: Number(e.target.value),
+                      })
+                    }
+                    className="win-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[12px] text-white/70 mb-1">
+                    <span>基础亮度</span>
+                    <span className="tabular-nums">{mediaColorConfig.brightness}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    step={5}
+                    value={mediaColorConfig.brightness}
+                    onChange={(e) =>
+                      onUpdateMediaColorConfig({
+                        ...mediaColorConfig,
+                        brightness: Number(e.target.value),
+                      })
+                    }
+                    className="win-slider w-full"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 3. Screen Ambilight */}
+        <div className="win-card overflow-hidden">
+          <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <Monitor className="w-4 h-4 text-white/80 shrink-0" />
               <div>
                 <div className="text-[14px] text-white">屏幕光同步</div>
                 <div className="text-[12px] text-white/55">
-                  灯光跟随屏幕画面主色调同步变化，适合观影与游戏
+                  灯光跟随屏幕画面主色调同步变化，可与音乐律动叠加使用
                 </div>
               </div>
             </div>
@@ -375,12 +583,17 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
             <div className="px-4 pb-4 pt-3 border-t border-white/[0.06] bg-black/15 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] text-white/60">
-                  当前拾取颜色：{ambilightTelemetry ? rgbToHex(ambilightTelemetry.rgb) : "--"}
+                  {ambilightTelemetry?.active === false
+                    ? "当前画面过暗或未取到颜色"
+                    : `当前拾取颜色：${ambilightTelemetry ? rgbToHex(ambilightTelemetry.rgb) : "--"}`}
                 </span>
                 <span
                   className="w-6 h-6 rounded-[4px] border border-white/20"
                   style={{
-                    backgroundColor: ambilightTelemetry ? rgbToHex(ambilightTelemetry.rgb) : "#333",
+                    backgroundColor:
+                      ambilightTelemetry && ambilightTelemetry.active !== false
+                        ? rgbToHex(ambilightTelemetry.rgb)
+                        : "#2a2a2a",
                   }}
                 />
               </div>
@@ -405,7 +618,9 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
                 <div>
                   <div className="flex justify-between text-[12px] text-white/70 mb-1">
                     <span>色彩饱和度</span>
-                    <span className="tabular-nums">{ambilightConfig.saturation_boost.toFixed(2)}x</span>
+                    <span className="tabular-nums">
+                      {ambilightConfig.saturation_boost.toFixed(2)}x
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -425,7 +640,9 @@ export const LightingPanel: React.FC<LightingPanelProps> = ({
                 <div>
                   <div className="flex justify-between text-[12px] text-white/70 mb-1">
                     <span>过渡平滑</span>
-                    <span className="tabular-nums">{Math.round(ambilightConfig.smoothing * 100)}%</span>
+                    <span className="tabular-nums">
+                      {Math.round(ambilightConfig.smoothing * 100)}%
+                    </span>
                   </div>
                   <input
                     type="range"
