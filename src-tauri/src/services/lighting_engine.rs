@@ -24,7 +24,43 @@ use crate::services::music_rhythm::{blend_rgb, map_palette, RhythmTelemetry};
 const FFT_SIZE: usize = 1024;
 
 #[cfg(target_os = "windows")]
+unsafe fn read_endpoint_id(mm_device: &windows::Win32::Media::Audio::IMMDevice) -> String {
+    use std::ffi::c_void;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    match mm_device.GetId() {
+        Ok(pwstr) => {
+            let s = pwstr.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(pwstr.0 as *const c_void));
+            s
+        }
+        Err(_) => String::new(),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn current_default_render_endpoint_id() -> Option<String> {
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let mm_device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let id = read_endpoint_id(&mm_device);
+        if id.is_empty() {
+            None
+        } else {
+            Some(id)
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 struct WasapiCapture {
+    mm_device: windows::Win32::Media::Audio::IMMDevice,
+    endpoint_id: String,
     audio_client: windows::Win32::Media::Audio::IAudioClient,
     capture_client: windows::Win32::Media::Audio::IAudioCaptureClient,
     channels: u16,
@@ -51,6 +87,7 @@ impl WasapiCapture {
             let mm_device = enumerator
                 .GetDefaultAudioEndpoint(eRender, eConsole)
                 .map_err(|e| format!("{e}"))?;
+            let endpoint_id = read_endpoint_id(&mm_device);
             let audio_client: IAudioClient = mm_device
                 .Activate(CLSCTX_ALL, None)
                 .map_err(|e| format!("{e}"))?;
@@ -76,6 +113,8 @@ impl WasapiCapture {
             audio_client.Start().map_err(|e| format!("{e}"))?;
 
             Ok(Self {
+                mm_device,
+                endpoint_id,
                 audio_client,
                 capture_client,
                 channels,
@@ -83,6 +122,27 @@ impl WasapiCapture {
                 sample_rate,
             })
         }
+    }
+
+    /// Returns false if this endpoint is no longer ACTIVE or Windows switched the default output device
+    /// (e.g., speaker powered off -> fell back to Monitor HDMI -> speaker powered back ON!).
+    fn is_still_active_default(&self, current_default_id: Option<&str>) -> bool {
+        use windows::Win32::Media::Audio::DEVICE_STATE_ACTIVE;
+        let state_ok = unsafe {
+            self.mm_device
+                .GetState()
+                .map(|st| st == DEVICE_STATE_ACTIVE)
+                .unwrap_or(false)
+        };
+        if !state_ok {
+            return false;
+        }
+        if let Some(cur) = current_default_id {
+            if !self.endpoint_id.is_empty() && cur != self.endpoint_id {
+                return false;
+            }
+        }
+        true
     }
 
     /// Drains pending WASAPI loopback frames into `ring`. Returns `Ok(had_audio)` or `Err(())` if stream broke.
@@ -194,6 +254,9 @@ pub fn run_loop(
     #[cfg(target_os = "windows")]
     let mut wasapi: Option<WasapiCapture> = None;
     let mut last_wasapi_retry = Instant::now() - Duration::from_secs(10);
+    let mut last_endpoint_check = Instant::now() - Duration::from_secs(10);
+    #[cfg(target_os = "windows")]
+    let mut last_seen_default_ep: Option<String> = current_default_render_endpoint_id();
     let mut wasapi_err_msg: Option<String> = None;
 
     let mut screen_sampler: Option<ScreenSampler> = None;
@@ -225,14 +288,42 @@ pub fn run_loop(
             break;
         }
 
-        // 1. Lazily manage WASAPI capture ONLY when Music Rhythm is ON.
+        // 1. Detect Windows default playback device switches every 1s (e.g. R20 powered off -> Monitor HDMI -> R20 powered back ON!)
+        //    When a switch occurs, immediately rebind WASAPI AND force-reheal R20's HID lighting channel!
         #[cfg(target_os = "windows")]
         {
+            if last_endpoint_check.elapsed() >= Duration::from_secs(1) {
+                last_endpoint_check = Instant::now();
+                let current_ep = current_default_render_endpoint_id();
+                let ep_changed = current_ep != last_seen_default_ep;
+                if ep_changed {
+                    last_seen_default_ep = current_ep.clone();
+                    if let Ok(mut dev) = device.try_lock() {
+                        dev.reset_transport_for_reheal();
+                    }
+                    last_sent_rgb = [0, 0, 0];
+                    last_sent_bright = 0;
+                    last_hid_send = Instant::now() - Duration::from_secs(10);
+                }
+
+                if want_rhythm {
+                    if let Some(cap) = wasapi.as_ref() {
+                        if !cap.is_still_active_default(current_ep.as_deref()) {
+                            wasapi = None;
+                            agc_peak = 0.012;
+                            ring.fill(0.0);
+                            last_wasapi_retry = Instant::now() - Duration::from_secs(10);
+                        }
+                    }
+                }
+            }
+
             if want_rhythm {
-                if wasapi.is_none() && last_wasapi_retry.elapsed() >= Duration::from_secs(2) {
+                if wasapi.is_none() && last_wasapi_retry.elapsed() >= Duration::from_secs(1) {
                     last_wasapi_retry = Instant::now();
                     match WasapiCapture::open() {
                         Ok(cap) => {
+                            last_seen_default_ep = Some(cap.endpoint_id.clone());
                             wasapi = Some(cap);
                             wasapi_err_msg = None;
                         }
@@ -246,9 +337,11 @@ pub fn run_loop(
                         Ok(true) => last_audio_at = Instant::now(),
                         Ok(false) => {}
                         Err(()) => {
-                            // Default audio endpoint changed -> reopen cleanly.
+                            // Audio endpoint invalidated -> drop and reopen cleanly.
                             wasapi = None;
-                            last_wasapi_retry = Instant::now() - Duration::from_secs(2);
+                            agc_peak = 0.012;
+                            ring.fill(0.0);
+                            last_wasapi_retry = Instant::now() - Duration::from_secs(1);
                         }
                     }
                 }
@@ -499,6 +592,13 @@ pub fn run_loop(
                         last_sent_bright = target_bright;
                         last_hid_send = Instant::now();
                         if just_healed {
+                            // Also refresh WASAPI loopback immediately in case speaker power-cycle reused the same endpoint ID!
+                            #[cfg(target_os = "windows")]
+                            if want_rhythm {
+                                wasapi = None;
+                                agc_peak = 0.012;
+                                last_wasapi_retry = Instant::now() - Duration::from_secs(10);
+                            }
                             if let Ok(snap) = dev.refresh_state() {
                                 let _ = app.emit("device-state-changed", Some(snap));
                             }

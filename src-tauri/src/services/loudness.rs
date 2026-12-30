@@ -49,21 +49,35 @@ fn run_windows_loudness_loop(
     };
 
     unsafe {
+        use std::ffi::c_void;
+        use windows::Win32::System::Com::CoTaskMemFree;
+
         let com_inited = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         let mut last_vol: f32 = -1.0;
+        let mut last_ep_id = String::new();
 
         while !stop.load(Ordering::Relaxed) {
-            let vol_opt = (|| -> windows::core::Result<f32> {
+            let vol_opt = (|| -> windows::core::Result<(String, f32)> {
                 let enumerator: IMMDeviceEnumerator =
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
                 let mm_dev = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
+                let ep_id = match mm_dev.GetId() {
+                    Ok(pw) => {
+                        let s = pw.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(pw.0 as *const c_void));
+                        s
+                    }
+                    Err(_) => String::new(),
+                };
                 let ep_vol: IAudioEndpointVolume = mm_dev.Activate(CLSCTX_ALL, None)?;
-                ep_vol.GetMasterVolumeLevelScalar()
+                let v = ep_vol.GetMasterVolumeLevelScalar()?;
+                Ok((ep_id, v))
             })()
             .ok();
 
-            if let Some(vol) = vol_opt {
-                if (vol - last_vol).abs() >= 0.015 {
+            if let Some((ep_id, vol)) = vol_opt {
+                if ep_id != last_ep_id || (vol - last_vol).abs() >= 0.015 {
+                    last_ep_id = ep_id;
                     last_vol = vol;
                     let (dsp_cfg, dsp_on, l_cfg) = {
                         let g = config.lock().unwrap();

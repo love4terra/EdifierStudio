@@ -57,6 +57,7 @@ pub struct DeviceManager {
     last_snapshot: Option<DeviceSnapshot>,
     realtime_err_streak: u32,
     last_realtime_reconnect: Instant,
+    lighting_needs_reinit: bool,
 }
 
 impl DeviceManager {
@@ -69,6 +70,7 @@ impl DeviceManager {
             last_snapshot: None,
             realtime_err_streak: 0,
             last_realtime_reconnect: Instant::now() - Duration::from_secs(10),
+            lighting_needs_reinit: false,
         }
     }
 
@@ -123,6 +125,7 @@ impl DeviceManager {
         self.active_path = Some(dev.path);
         self.transport = Some(transport);
         self.realtime_err_streak = 0;
+        self.lighting_needs_reinit = true;
 
         self.refresh_state()
     }
@@ -174,7 +177,16 @@ impl DeviceManager {
         self.active_path = Some(dev.path);
         self.transport = Some(Box::new(t));
         self.realtime_err_streak = 0;
+        self.lighting_needs_reinit = true;
         Ok(())
+    }
+
+    /// Forces the next realtime RGB push to cleanly reopen the HID handle and run the R20 lighting wake handshake.
+    pub fn reset_transport_for_reheal(&mut self) {
+        self.transport = None;
+        self.realtime_err_streak = 0;
+        self.lighting_needs_reinit = true;
+        self.last_realtime_reconnect = Instant::now() - Duration::from_secs(10);
     }
 
     fn ensure_transport(&mut self) -> Result<(&DeviceProfile, &mut Box<dyn Transport>), String> {
@@ -584,13 +596,14 @@ impl DeviceManager {
     }
 
     /// Ultra-low-latency RGB push (~2.2 ms RTT on R20) with throttled auto-reconnect self-healing
-    /// so speaker power-off/on or standby recovers dynamic lighting automatically within ~2 seconds.
+    /// and a reliable post-power-on `0x6A` + 250ms `0x6B` wake handshake so speaker power-off/on
+    /// automatically restores lighting without manual clicks.
     /// Returns `Ok(true)` when a stale/disconnected handle was just automatically healed.
     pub fn push_realtime_rgb(&mut self, r: u8, g: u8, b: u8, brightness: u8) -> Result<bool, String> {
         let mut healed = false;
 
         if !self.is_connected() {
-            if self.last_realtime_reconnect.elapsed() < Duration::from_secs(2) {
+            if self.last_realtime_reconnect.elapsed() < Duration::from_millis(1500) {
                 return Err("等待音箱重新上线...".to_string());
             }
             self.last_realtime_reconnect = Instant::now();
@@ -598,7 +611,7 @@ impl DeviceManager {
             healed = true;
         }
 
-        let (cmd, payload) = {
+        let (query_cmd, cmd, payload) = {
             let (profile, _) = self.ensure_transport()?;
             let cap = &profile.capabilities.lighting;
             if !cap.supported || cap.realtime_rgb_mode == 0 {
@@ -606,10 +619,36 @@ impl DeviceManager {
             }
             let bright = brightness.min(cap.max_brightness);
             (
+                cap.query_cmd,
                 cap.set_cmd,
                 [cap.profile_id, cap.realtime_rgb_mode, r, g, b, bright, 0xFF],
             )
         };
+
+        // Right after power-on or reconnect, verify the R20 MCU lighting subsystem is booted (0x6A)
+        // and send 0x6B with a generous 250ms timeout so mode 0x04 reliably takes over LED control.
+        if healed || self.lighting_needs_reinit {
+            let wake_res: Result<(), String> = match self.ensure_transport() {
+                Ok((_, transport)) => transport
+                    .send_and_recv(query_cmd, &[], 250)
+                    .and_then(|_| transport.send_and_recv(cmd, &payload, 250))
+                    .map(|_| ()),
+                Err(e) => Err(e),
+            };
+            match wake_res {
+                Ok(()) => {
+                    self.lighting_needs_reinit = false;
+                    self.realtime_err_streak = 0;
+                    return Ok(true);
+                }
+                Err(e) => {
+                    // MCU is likely still mid-boot or powered off -> drop handle cleanly and retry next tick.
+                    self.transport = None;
+                    self.lighting_needs_reinit = true;
+                    return Err(e);
+                }
+            }
+        }
 
         let first = {
             let (_, transport) = self.ensure_transport()?;
@@ -619,26 +658,31 @@ impl DeviceManager {
         match first {
             Ok(()) => {
                 self.realtime_err_streak = 0;
-                Ok(healed)
+                Ok(false)
             }
             Err(e) => {
                 self.realtime_err_streak += 1;
                 if self.realtime_err_streak >= 2
-                    && self.last_realtime_reconnect.elapsed() >= Duration::from_secs(2)
+                    && self.last_realtime_reconnect.elapsed() >= Duration::from_millis(1500)
                 {
                     self.last_realtime_reconnect = Instant::now();
                     if self.reconnect_transport().is_ok() {
-                        let retry = {
-                            let (_, transport) = self.ensure_transport()?;
-                            transport.send_only(cmd, &payload)
+                        let retry: Result<(), String> = match self.ensure_transport() {
+                            Ok((_, transport)) => transport
+                                .send_and_recv(query_cmd, &[], 250)
+                                .and_then(|_| transport.send_and_recv(cmd, &payload, 250))
+                                .map(|_| ()),
+                            Err(e) => Err(e),
                         };
                         if retry.is_ok() {
+                            self.lighting_needs_reinit = false;
                             self.realtime_err_streak = 0;
                             return Ok(true);
                         }
                     }
-                    // Drop the dead handle cleanly so future 2s probes use scan_usb_hid() instead of poking a stale handle.
+                    // Drop the dead handle cleanly so future probes use scan_usb_hid() instead of poking a stale handle.
                     self.transport = None;
+                    self.lighting_needs_reinit = true;
                 }
                 Err(e)
             }
