@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api/tauri";
 import { Sidebar } from "./components/Sidebar";
+import { TitleBar } from "./components/TitleBar";
 import { DashboardPanel } from "./components/DashboardPanel";
 import { EqPanel } from "./components/EqPanel";
 import { LightingPanel } from "./components/LightingPanel";
@@ -42,6 +43,7 @@ const EMPTY_RUNTIME: ServiceRuntimeStatus = {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [windowMaximized, setWindowMaximized] = useState(false);
   const [snapshot, setSnapshot] = useState<DeviceSnapshot | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [resettingUsb, setResettingUsb] = useState(false);
@@ -491,16 +493,23 @@ export default function App() {
   );
 
   return (
-    <div className="h-screen w-screen flex bg-[#202020] text-white overflow-hidden">
-      <Sidebar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        snapshot={snapshot}
-        connecting={connecting}
-        onReconnect={() => connect()}
-      />
+    <div
+      className={`h-screen w-screen flex flex-col bg-[#202020] text-white overflow-hidden ${
+        windowMaximized ? "" : "border border-white/[0.08]"
+      }`}
+    >
+      <TitleBar onMaximizedChange={setWindowMaximized} />
 
-      <main className="flex-1 bg-[#272727] rounded-tl-[8px] border-t border-l border-white/[0.06] overflow-y-auto px-8 py-6 relative">
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          snapshot={snapshot}
+          connecting={connecting}
+          onReconnect={() => connect()}
+        />
+
+        <main className="flex-1 bg-[#272727] rounded-tl-[8px] border-t border-l border-white/[0.06] overflow-y-auto px-8 py-6 relative">
         <div className="max-w-[920px] mx-auto pb-10">
           {activeTab === "dashboard" && (
             <DashboardPanel
@@ -629,7 +638,8 @@ export default function App() {
             {toast.text}
           </div>
         )}
-      </main>
+        </main>
+      </div>
     </div>
   );
 }
