@@ -488,6 +488,8 @@ pub fn run() {
     let registry = ProfileRegistry::load(data_dir.join("profiles"));
     let cfg = load_config();
     let initial_shortcuts = cfg.toggles.global_shortcuts;
+    let initial_autostart = cfg.toggles.autostart;
+    let launched_by_autostart = std::env::args().any(|a| a == "--autostart");
 
     let app_state = AppState {
         device: Arc::new(Mutex::new(DeviceManager::new(registry))),
@@ -496,23 +498,33 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        // Register single-instance FIRST: double-clicking the app while it's silently in the tray opens the main window.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if !argv.iter().any(|a| a == "--autostart") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+        }))
         .manage(app_state)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec!["--autostart"]),
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(move |app| {
-            let show_i = MenuItem::with_id(app, "show", "打开 Edifier Studio", true, None::<&str>)?;
-            let usb_i = MenuItem::with_id(app, "input_usb", "切换输入源：USB 声卡", true, None::<&str>)?;
-            let bt_i = MenuItem::with_id(app, "input_bt", "切换输入源：蓝牙", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "彻底退出", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?;
+            let usb_i = MenuItem::with_id(app, "input_usb", "输入源：USB", true, None::<&str>)?;
+            let bt_i = MenuItem::with_id(app, "input_bt", "输入源：蓝牙", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &usb_i, &bt_i, &quit_i])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("Edifier Studio — 轻量旗舰声学控制台")
+                .tooltip("Edifier Studio")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(w) = app.get_webview_window("main") {
@@ -556,6 +568,20 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _ = tray_builder.build(app)?;
+
+            // Show main window only on normal manual launch; stay silently in tray on Windows autostart.
+            if !launched_by_autostart {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+
+            // Refresh autostart registry entry so upgrades automatically pick up `--autostart` & current exe path.
+            if initial_autostart {
+                let _ = app.autolaunch().enable();
+            }
 
             if initial_shortcuts {
                 sync_global_shortcuts(app.handle(), true);

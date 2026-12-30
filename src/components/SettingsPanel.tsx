@@ -48,7 +48,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         <WinSettingsCard
           icon={<Power className="w-4 h-4" />}
           title="开机自动启动"
-          description="登录 Windows 时自动启动 Edifier Studio"
+          description="登录 Windows 时静默启动到系统托盘，不弹出主窗口"
           action={
             <WinToggle
               checked={toggles.autostart}
