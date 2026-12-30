@@ -98,7 +98,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Footer Settings Item (Standard WinUI 3 NavigationView Footer) */}
       <div className="pt-2 border-t border-white/[0.06] space-y-1">
         {renderNavItem({ id: "settings", label: "设置", icon: <Settings className="w-4 h-4" /> })}
-        <div className="px-3 pt-1 text-[11px] text-white/35">版本 1.2.2</div>
+        <div className="px-3 pt-1 text-[11px] text-white/35">版本 1.2.3</div>
       </div>
     </aside>
   );

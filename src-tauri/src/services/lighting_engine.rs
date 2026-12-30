@@ -252,9 +252,11 @@ pub fn run_loop(
     let mut last_audio_at = Instant::now() - Duration::from_secs(5);
 
     #[cfg(target_os = "windows")]
+    let endpoint_watcher = crate::services::audio_events::EndpointChangeWatcher::new();
+    #[cfg(target_os = "windows")]
     let mut wasapi: Option<WasapiCapture> = None;
     let mut last_wasapi_retry = Instant::now() - Duration::from_secs(10);
-    let mut last_endpoint_check = Instant::now() - Duration::from_secs(10);
+    let mut last_fallback_check = Instant::now() - Duration::from_secs(10);
     #[cfg(target_os = "windows")]
     let mut last_seen_default_ep: Option<String> = current_default_render_endpoint_id();
     let mut wasapi_err_msg: Option<String> = None;
@@ -288,15 +290,24 @@ pub fn run_loop(
             break;
         }
 
-        // 1. Detect Windows default playback device switches every 1s (e.g. R20 powered off -> Monitor HDMI -> R20 powered back ON!)
-        //    When a switch occurs, immediately rebind WASAPI AND force-reheal R20's HID lighting channel!
+        // 1. Event-driven Windows Core Audio notification (`IMMNotificationClient`, ZERO steady-state polling!).
+        //    When default playback device switches or an audio device powers off/on, immediately rebind WASAPI
+        //    to the new default playback device (Option A) and trigger HID lighting self-healing!
         #[cfg(target_os = "windows")]
         {
-            if last_endpoint_check.elapsed() >= Duration::from_secs(1) {
-                last_endpoint_check = Instant::now();
+            let (def_ev, topo_ev) = if let Some(w) = endpoint_watcher.as_ref() {
+                w.take_events()
+            } else if last_fallback_check.elapsed() >= Duration::from_secs(2) {
+                last_fallback_check = Instant::now();
+                (true, true)
+            } else {
+                (false, false)
+            };
+
+            if def_ev || topo_ev {
                 let current_ep = current_default_render_endpoint_id();
-                let ep_changed = current_ep != last_seen_default_ep;
-                if ep_changed {
+                let ep_changed = def_ev || current_ep != last_seen_default_ep;
+                if ep_changed || topo_ev {
                     last_seen_default_ep = current_ep.clone();
                     if let Ok(mut dev) = device.try_lock() {
                         dev.reset_transport_for_reheal();
@@ -307,13 +318,15 @@ pub fn run_loop(
                 }
 
                 if want_rhythm {
-                    if let Some(cap) = wasapi.as_ref() {
-                        if !cap.is_still_active_default(current_ep.as_deref()) {
-                            wasapi = None;
-                            agc_peak = 0.012;
-                            ring.fill(0.0);
-                            last_wasapi_retry = Instant::now() - Duration::from_secs(10);
-                        }
+                    let need_rebind = match wasapi.as_ref() {
+                        Some(cap) => def_ev || !cap.is_still_active_default(current_ep.as_deref()),
+                        None => true,
+                    };
+                    if need_rebind {
+                        wasapi = None;
+                        agc_peak = 0.012;
+                        ring.fill(0.0);
+                        last_wasapi_retry = Instant::now() - Duration::from_secs(10);
                     }
                 }
             }
@@ -627,9 +640,13 @@ pub fn run_loop(
     }
 
     #[cfg(target_os = "windows")]
-    if com_ok {
-        unsafe {
-            windows::Win32::System::Com::CoUninitialize();
+    {
+        drop(wasapi);
+        drop(endpoint_watcher);
+        if com_ok {
+            unsafe {
+                windows::Win32::System::Com::CoUninitialize();
+            }
         }
     }
 }

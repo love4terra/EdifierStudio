@@ -9,6 +9,7 @@ use crate::protocol::device::DeviceManager;
 use crate::services::media_color::SharedMediaColor;
 
 pub mod ambilight;
+pub mod audio_events;
 pub mod auto_profile;
 pub mod connection_guard;
 pub mod lighting_engine;

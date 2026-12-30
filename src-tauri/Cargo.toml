@@ -1,6 +1,6 @@
 [package]
 name = "edifier-studio"
-version = "1.2.2"
+version = "1.2.3"
 description = "Ultra-lightweight flagship acoustic & RGB controller for EDIFIER R20 and extensible Edifier devices"
 authors = ["Edifier Studio Contributors"]
 license = "MIT"
@@ -28,6 +28,7 @@ log = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.58.0", features = [
+    "implement",
     "Foundation",
     "Foundation_Collections",
     "Graphics_Imaging",
@@ -42,6 +43,7 @@ windows = { version = "=0.58.0", features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
