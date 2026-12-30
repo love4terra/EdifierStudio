@@ -17,7 +17,7 @@ mod imp {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
     use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 
-    #[implement(IMMNotificationClient)]
+    #[implement(windows::Win32::Media::Audio::IMMNotificationClient)]
     struct EndpointNotificationClient {
         default_changed: Arc<AtomicBool>,
         topology_changed: Arc<AtomicBool>,
@@ -113,7 +113,7 @@ mod imp {
         }
     }
 
-    #[implement(IAudioEndpointVolumeCallback)]
+    #[implement(windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolumeCallback)]
     struct VolumeCallback {
         changed: Arc<AtomicBool>,
         latest_scaled: Arc<AtomicU32>,
